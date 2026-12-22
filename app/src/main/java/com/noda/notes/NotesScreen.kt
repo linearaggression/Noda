@@ -1,6 +1,9 @@
 ﻿package com.noda.notes
 
 import android.content.res.Configuration
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Intent
 import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.compose.foundation.Canvas
@@ -31,6 +34,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.MoreHoriz
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.IosShare
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -49,6 +56,8 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.Slider
+import android.widget.Toast
 import androidx.compose.material3.rememberDateRangePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -66,6 +75,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalConfiguration
@@ -78,6 +88,7 @@ import androidx.compose.ui.unit.sp
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
+import kotlin.random.Random
 import java.util.Locale
 import java.util.TimeZone
 
@@ -155,6 +166,10 @@ private fun formatDateRange(start: Long?, end: Long?): String {
 fun NotesScreen() {
     val userNotes = remember { androidx.compose.runtime.mutableStateListOf<NotePreview>() }
     var showNoteEditor by remember { mutableStateOf(false) }
+    var showCollectionEditor by remember { mutableStateOf(false) }
+    val createdCollections = remember { mutableStateListOf<CreatedCollection>() }
+    val deletedCollectionNames = remember { mutableStateListOf<String>() }
+    var openedCollection by remember { mutableStateOf<CreatedCollection?>(null) }
     var creationDraftTitle by remember { mutableStateOf<String?>(null) }
     val replacedPreviewTitles = remember { androidx.compose.runtime.mutableStateListOf<String>() }
     var openedNote by remember { mutableStateOf<NotePreview?>(null) }
@@ -197,9 +212,42 @@ fun NotesScreen() {
         val horizontal = 20.dp
         Box(modifier = Modifier.fillMaxSize()) {
             BackgroundArt()
-            if (selectedTab == "Коллекции") {
+            if (openedCollection != null) {
+                val collection = openedCollection!!
+                CollectionViewScreen(
+                    collection = collection,
+                    notes = allNotes.filter { collection.name in it.collectionNames },
+                    onBack = { openedCollection = null },
+                    onOpenNote = { openedNote = it },
+                    onEdit = { showCollectionEditor = true },
+                    onDelete = {
+                        val deletedName = collection.name
+                        if (deletedName !in deletedCollectionNames) deletedCollectionNames.add(deletedName)
+                        createdCollections.removeAll { it.name == deletedName }
+                        allNotes.forEach { note ->
+                            if (deletedName in note.collectionNames) {
+                                val names = note.collectionNames - deletedName
+                                val updated = note.copy(
+                                    collection = if (note.collection == deletedName) names.firstOrNull() ?: "Личное" else note.collection,
+                                    collectionNames = names
+                                )
+                                val existingIndex = userNotes.indexOfFirst { it.title == note.title }
+                                if (existingIndex >= 0) userNotes[existingIndex] = updated
+                                else {
+                                    replacedPreviewTitles.add(note.title)
+                                    userNotes.add(updated)
+                                }
+                            }
+                        }
+                        openedCollection = null
+                    }
+                )
+            } else if (selectedTab == "Коллекции") {
                 CollectionsScreen(
                     notes = allNotes,
+                    extraCollections = createdCollections.toList(),
+                    deletedNames = deletedCollectionNames.toSet(),
+                    onOpenCollection = { openedCollection = it },
                     modifier = Modifier.fillMaxSize()
                 )
             } else Column(modifier = Modifier.fillMaxSize()) {
@@ -274,7 +322,7 @@ fun NotesScreen() {
                                 modifier = Modifier.size(18.dp)
                             )
                             Text(
-                                text = if (sortNewestFirst) "  Сначала новые⌄" else "  Сначала старые⌄",
+                                text = if (sortNewestFirst) "  Сначала новые" else "  Сначала старые",
                                 color = MutedInk,
                                 fontSize = 13.sp
                             )
@@ -335,7 +383,7 @@ fun NotesScreen() {
                 }
             }
 
-            Box(
+            if (openedCollection == null) Box(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(
@@ -345,7 +393,10 @@ fun NotesScreen() {
                     .size(56.dp)
                     .clip(CircleShape)
                     .background(Accent)
-                    .clickable { if (selectedTab == "Заметки") showNoteEditor = true }
+                    .clickable {
+                        if (selectedTab == "Заметки") showNoteEditor = true
+                        else if (selectedTab == "Коллекции" && openedCollection == null) showCollectionEditor = true
+                    }
             ) {
                 Canvas(Modifier.fillMaxSize().padding(19.dp)) {
                     val stroke = 2.5.dp.toPx()
@@ -354,11 +405,13 @@ fun NotesScreen() {
                 }
             }
 
-            BottomBar(
-                selected = selectedTab,
-                onSelect = { selectedTab = it },
-                modifier = Modifier.align(Alignment.BottomCenter)
-            )
+            if (!showCollectionEditor && openedCollection == null) {
+                BottomBar(
+                    selected = selectedTab,
+                    onSelect = { selectedTab = it },
+                    modifier = Modifier.align(Alignment.BottomCenter)
+                )
+            }
         }
 
         if (showFilters) {
@@ -409,12 +462,53 @@ fun NotesScreen() {
                 }
             )
         }
+        if (showCollectionEditor) {
+            CollectionEditorScreen(
+                initialCollection = openedCollection,
+                availableNotes = allNotes,
+                initialNoteTitles = allNotes.filter { openedCollection?.name in it.collectionNames }.map { it.title }.toSet(),
+                onBack = { showCollectionEditor = false },
+                onSave = { name, description, color, patternSeed, selectedNoteTitles ->
+                    if (name.isNotBlank()) {
+                        deletedCollectionNames.remove(name)
+                        allNotes.forEach { note ->
+                            val baseNames = if (openedCollection != null && openedCollection!!.name != name) {
+                                note.collectionNames - openedCollection!!.name
+                            } else note.collectionNames
+                            val names = if (note.title in selectedNoteTitles) baseNames + name else baseNames - name
+                            if (names != note.collectionNames) {
+                                val updated = note.copy(
+                                    collection = if (note.collection !in names) names.firstOrNull() ?: "Личное" else note.collection,
+                                    collectionNames = names
+                                )
+                                val existingIndex = userNotes.indexOfFirst { it.title == note.title }
+                                if (existingIndex >= 0) userNotes[existingIndex] = updated
+                                else {
+                                    replacedPreviewTitles.add(note.title)
+                                    userNotes.add(updated)
+                                }
+                            }
+                        }
+                        val saved = CreatedCollection(name, description, color, patternSeed)
+                        createdCollections.removeAll { it.name == name }
+                        createdCollections.add(saved)
+                        if (openedCollection != null) openedCollection = saved
+                        showCollectionEditor = false
+                    }
+                }
+            )
+        }
         openedNote?.let { note ->
             NoteViewScreen(note, allNotes.filter { it.title in note.relatedTitles }.ifEmpty { allNotes.filter { it.title != note.title }.take(2) },
                 collections = collections,
                 availableNotes = allNotes.filterNot { it.title == note.title },
                 onBack = { openedNote = null },
                 onOpenNote = { openedNote = it },
+                onDelete = { deleted ->
+                    userNotes.removeAll { it.title == deleted.title || it.title == note.title }
+                    if (note.title in previewNotes.map { it.title }) replacedPreviewTitles.add(note.title)
+                    openedNote = null
+                },
                 onSave = { sourceTitle, previousTitle, saved ->
                     replacedPreviewTitles.add(sourceTitle)
                     userNotes.removeAll { it.title == previousTitle }
@@ -1024,6 +1118,7 @@ private fun NoteViewScreen(
     availableNotes: List<NotePreview>,
     onBack: () -> Unit,
     onOpenNote: (NotePreview) -> Unit,
+    onDelete: (NotePreview) -> Unit,
     onSave: (String, String, NotePreview) -> Unit
 ) {
     var isEditing by remember(note.title) { mutableStateOf(false) }
@@ -1034,6 +1129,7 @@ private fun NoteViewScreen(
     var hasImage by remember(note.title) { mutableStateOf(note.hasImage) }
     var imageUri by remember(note.title) { mutableStateOf(note.imageUri) }
     var dialog by remember { mutableStateOf<String?>(null) }
+    var showActions by remember { mutableStateOf(false) }
     var lastSavedTitle by remember(note.title) { mutableStateOf(note.title) }
     var hasEdited by remember(note.title) { mutableStateOf(false) }
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
@@ -1081,7 +1177,12 @@ private fun NoteViewScreen(
                     Box(
                         modifier = Modifier.padding(start = 8.dp).size(42.dp).clip(CircleShape)
                             .background(Color(0xFFFFFBF7)).border(1.dp, CardBorder, CircleShape)
-                            .clickable { if (index == 1) { isEditing = !isEditing; hasEdited = true } },
+                            .clickable {
+                                when (index) {
+                                    1 -> { isEditing = !isEditing; hasEdited = true }
+                                    2 -> showActions = true
+                                }
+                            },
                         contentAlignment = Alignment.Center
                     ) { Icon(icon, contentDescription = null, tint = MutedInk, modifier = Modifier.size(21.dp)) }
                 }
@@ -1169,7 +1270,57 @@ private fun NoteViewScreen(
             ChoiceDialog(if (isCollectionDialog) "Коллекции" else "Связанные заметки", choices, selected,
                 { values -> if (isCollectionDialog) selectedCollections = values else selectedLinks = values }, { dialog = null })
         }
+        if (showActions) {
+            val context = LocalContext.current
+            Box(Modifier.fillMaxSize()) {
+                Box(Modifier.fillMaxSize().background(Color(0x990F0D0C)).clickable { showActions = false })
+                Column(
+                    Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                        .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+                        .background(Color(0xFFFBF3EA))
+                        .padding(horizontal = 24.dp)
+                        .padding(bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 16.dp)
+                ) {
+                    Box(Modifier.align(Alignment.CenterHorizontally).padding(top = 12.dp, bottom = 22.dp).size(width = 42.dp, height = 5.dp).clip(CircleShape).background(Color(0xFFD4C3B4)))
+                    Text("Действия с заметкой", color = Ink, fontSize = 30.sp, fontFamily = FontFamily.Serif, modifier = Modifier.padding(bottom = 22.dp))
+                    NoteActionRow(Icons.Filled.IosShare, "Поделиться") {
+                        val send = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_TEXT, "${title}\n\n${body}")
+                        }
+                        context.startActivity(Intent.createChooser(send, "Поделиться заметкой"))
+                        showActions = false
+                    }
+                    NoteActionDivider()
+                    NoteActionRow(Icons.Filled.ContentCopy, "Скопировать") {
+                        val clipboard = context.getSystemService(ClipboardManager::class.java)
+                        clipboard.setPrimaryClip(ClipData.newPlainText(title, "$title\n\n$body"))
+                        Toast.makeText(context, "Заметка скопирована", Toast.LENGTH_SHORT).show()
+                        showActions = false
+                    }
+                    NoteActionDivider()
+                    NoteActionRow(Icons.Filled.DeleteOutline, "Удалить заметку", destructive = true) { onDelete(note) }
+                    NoteActionDivider()
+                    Box(Modifier.fillMaxWidth().height(64.dp).clip(RoundedCornerShape(12.dp)).clickable { showActions = false }, contentAlignment = Alignment.Center) {
+                        Text("Закрыть", color = Color(0xFFB96859), fontSize = 18.sp)
+                    }
+                }
+            }
+        }
     }
+}
+
+@Composable
+private fun NoteActionRow(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, destructive: Boolean = false, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().height(60.dp).clip(RoundedCornerShape(10.dp)).clickable(onClick = onClick).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, contentDescription = null, tint = if (destructive) Color(0xFFC36D61) else Color(0xFF9C897A), modifier = Modifier.size(24.dp))
+        Text(label, color = if (destructive) Color(0xFFC36D61) else Color(0xFF5C514B), fontSize = 18.sp, modifier = Modifier.padding(start = 22.dp))
+    }
+}
+
+@Composable
+private fun NoteActionDivider() {
+    Spacer(Modifier.fillMaxWidth().height(1.dp).background(Color(0xFFE6D9CD)))
 }
 
 @Composable
@@ -1215,17 +1366,210 @@ private fun CollectionPill(label: String) {
     ) { Text(label, color = MutedInk, fontSize = 14.sp, fontFamily = FontFamily.Serif) }
 }
 
+private val collectionPalette = listOf(
+    Color(0xFFEBD6C8), Color(0xFFE9E6D0), Color(0xFFD4E3DF),
+    Color(0xFFE2DAE8), Color(0xFFD8E5D9), Color(0xFFE8D9C9), Color(0xFFD7E1EC)
+)
+
+private data class CreatedCollection(
+    val name: String,
+    val description: String,
+    val color: Color,
+    val patternSeed: Int
+)
+
 @Composable
-private fun CollectionsScreen(notes: List<NotePreview>, modifier: Modifier = Modifier) {
-    val palette = listOf(
-        Color(0xFFEBD6C8), Color(0xFFE9E6D0), Color(0xFFD4E3DF),
-        Color(0xFFE2DAE8), Color(0xFFD8E5D9)
+private fun CollectionEditorScreen(
+    initialCollection: CreatedCollection? = null,
+    availableNotes: List<NotePreview>,
+    initialNoteTitles: Set<String>,
+    onBack: () -> Unit,
+    onSave: (String, String, Color, Int, Set<String>) -> Unit
+) {
+    var title by remember(initialCollection) { mutableStateOf(initialCollection?.name.orEmpty()) }
+    var description by remember(initialCollection) { mutableStateOf(initialCollection?.description.orEmpty()) }
+    var selectedColor by remember(initialCollection) { mutableStateOf(initialCollection?.color ?: collectionPalette[0]) }
+    var patternSeed by remember(initialCollection) { mutableStateOf(initialCollection?.patternSeed ?: Random.nextInt()) }
+    var selectedNoteTitles by remember(initialCollection) { mutableStateOf(initialNoteTitles) }
+    var showNotePicker by remember { mutableStateOf(false) }
+    var showColorPicker by remember { mutableStateOf(false) }
+    val date = remember { SimpleDateFormat("d MMMM yyyy · HH:mm", Locale.forLanguageTag("ru")).format(Date()) }
+
+    Box(Modifier.fillMaxSize().background(Paper)) {
+        BackgroundArt()
+        Column(Modifier.fillMaxSize()) {
+            Row(
+                Modifier.fillMaxWidth()
+                    .padding(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding())
+                    .height(60.dp).padding(horizontal = 20.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(Modifier.clickable(onClick = onBack).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconMark(IconKind.ChevronBack, Color(0xFFB96859), Modifier.size(19.dp))
+                    Text("  Коллекции", color = Color(0xFFB96859), fontSize = 14.sp)
+                }
+                Spacer(Modifier.weight(1f))
+                Text("СОХРАНИТЬ", Modifier.clickable { onSave(title.trim(), description.trim(), selectedColor, patternSeed, selectedNoteTitles) }.padding(8.dp), color = Color(0xFFB96859), fontSize = 11.sp, letterSpacing = 1.2.sp, fontWeight = FontWeight.Medium)
+            }
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 18.dp)) {
+                Column(Modifier.fillMaxWidth().padding(top = 12.dp)) {
+                    BasicTextField(
+                        value = title, onValueChange = { title = it },
+                        textStyle = MaterialTheme.typography.headlineSmall.copy(color = Ink, fontFamily = FontFamily.Serif, fontSize = 26.sp, lineHeight = 32.sp),
+                        decorationBox = { field -> Box { if (title.isEmpty()) Text("Название коллекции...", color = Color(0xFF9B8879), fontSize = 26.sp, lineHeight = 32.sp, fontFamily = FontFamily.Serif); field() } },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text("$date · ${title.length + description.length} символов", color = Color(0xFF8C796D), fontSize = 11.sp)
+                    Spacer(Modifier.height(16.dp))
+                    BasicTextField(
+                        value = description, onValueChange = { description = it },
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = Ink, fontSize = 16.sp, lineHeight = 24.sp, fontFamily = FontFamily.Serif),
+                        decorationBox = { field -> Box { if (description.isEmpty()) Text("Добавьте описание коллекции...", color = Color(0xFF9B8879), fontSize = 16.sp, lineHeight = 24.sp, fontFamily = FontFamily.Serif); field() } },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 70.dp)
+                    )
+                }
+                Spacer(Modifier.height(24.dp))
+                Text("Цвет", color = Ink, fontFamily = FontFamily.Serif, fontSize = 22.sp)
+                Spacer(Modifier.height(12.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    collectionPalette.forEach { color ->
+                        Box(Modifier.size(39.dp).clip(CircleShape).background(color)
+                            .border(if (color == selectedColor) 2.dp else 1.dp, if (color == selectedColor) Color(0xFFB96859) else CardBorder, CircleShape)
+                            .clickable { selectedColor = color }, contentAlignment = Alignment.Center) {
+                            if (color == selectedColor) Canvas(Modifier.size(13.dp)) {
+                                drawLine(Ink, Offset(size.width * .15f, size.height * .52f), Offset(size.width * .42f, size.height * .78f), 1.7.dp.toPx(), StrokeCap.Round)
+                                drawLine(Ink, Offset(size.width * .4f, size.height * .78f), Offset(size.width * .88f, size.height * .22f), 1.7.dp.toPx(), StrokeCap.Round)
+                            }
+                        }
+                    }
+                    Box(Modifier.size(39.dp).clip(CircleShape).background(Color(0xFFFFF8F1))
+                        .border(1.dp, CardBorder, CircleShape).clickable { showColorPicker = true }, contentAlignment = Alignment.Center) {
+                        Text("+", color = Color(0xFF806D61), fontSize = 25.sp, fontWeight = FontWeight.Light)
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("ПРЕДПРОСМОТР", color = Color(0xFF9B8275), fontSize = 10.sp, letterSpacing = 1.1.sp)
+                    Spacer(Modifier.weight(1f))
+                    Row(
+                        Modifier.clip(RoundedCornerShape(18.dp)).clickable { patternSeed = Random.nextInt() }
+                            .background(Color(0xFFFFF8F1).copy(alpha = .8f))
+                            .border(1.dp, CardBorder, RoundedCornerShape(18.dp)).padding(horizontal = 11.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Filled.Refresh, contentDescription = null, tint = Color(0xFFB96859), modifier = Modifier.size(14.dp))
+                        Text("  Другой узор", color = Color(0xFF9B6255), fontSize = 11.sp)
+                    }
+                }
+                Spacer(Modifier.height(9.dp))
+                CollectionCard(title.ifBlank { "Название коллекции" }, 0, selectedColor, patternSeed, Modifier.fillMaxWidth().height(190.dp))
+                if (description.isNotBlank()) {
+                    Spacer(Modifier.height(7.dp))
+                    Text(description, color = MutedInk, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+                Spacer(Modifier.height(20.dp))
+                EditorSectionHeader("Заметки", "+ Добавить") { showNotePicker = true }
+                val selectedNotes = availableNotes.filter { it.title in selectedNoteTitles }
+                if (selectedNotes.isEmpty()) {
+                    Text("Пока нет заметок в коллекции", color = Color(0xFFA48F80), fontSize = 12.sp,
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 14.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                } else {
+                    Spacer(Modifier.height(10.dp))
+                    selectedNotes.chunked(2).forEach { pair ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            pair.forEach { note ->
+                                RelatedNoteCard(
+                                    note = note,
+                                    onClick = { selectedNoteTitles = selectedNoteTitles - note.title },
+                                    canRemove = true,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            if (pair.size == 1) Spacer(Modifier.weight(1f))
+                        }
+                        Spacer(Modifier.height(8.dp))
+                    }
+                }
+                Spacer(Modifier.height(20.dp))
+            }
+        }
+    }
+    if (showColorPicker) {
+        HsvColorPickerDialog(selectedColor, onDismiss = { showColorPicker = false }, onSelect = {
+            selectedColor = it
+            showColorPicker = false
+        })
+    }
+    if (showNotePicker) {
+        ChoiceDialog("Заметки", availableNotes.map { it.title }, selectedNoteTitles,
+            { selectedNoteTitles = it }, { showNotePicker = false })
+    }
+}
+
+@Composable
+private fun HsvColorPickerDialog(initial: Color, onDismiss: () -> Unit, onSelect: (Color) -> Unit) {
+    val hsv = remember(initial) { FloatArray(3).also { android.graphics.Color.colorToHSV(initial.toArgb(), it) } }
+    var hue by remember(initial) { mutableStateOf(hsv[0]) }
+    var saturation by remember(initial) { mutableStateOf(hsv[1]) }
+    var brightness by remember(initial) { mutableStateOf(hsv[2]) }
+    val preview = Color.hsv(hue, saturation, brightness)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Выберите цвет", fontFamily = FontFamily.Serif, color = Ink) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Box(Modifier.fillMaxWidth().height(48.dp).clip(RoundedCornerShape(12.dp)).background(preview))
+                Text("Оттенок", color = MutedInk, fontSize = 12.sp)
+                Slider(value = hue, onValueChange = { hue = it }, valueRange = 0f..360f, colors = nodaSliderColors())
+                Text("Насыщенность", color = MutedInk, fontSize = 12.sp)
+                Slider(value = saturation, onValueChange = { saturation = it }, valueRange = 0f..1f, colors = nodaSliderColors())
+                Text("Яркость", color = MutedInk, fontSize = 12.sp)
+                Slider(value = brightness, onValueChange = { brightness = it }, valueRange = 0f..1f, colors = nodaSliderColors())
+            }
+        },
+        confirmButton = { TextButton(onClick = { onSelect(preview) }) { Text("Выбрать", color = Ink) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена", color = MutedInk) } },
+        containerColor = Color(0xFFFFFAF5)
     )
+}
+
+@Composable
+private fun nodaSliderColors() = androidx.compose.material3.SliderDefaults.colors(
+    thumbColor = Color(0xFFB96859),
+    activeTrackColor = Color(0xFFB96859),
+    inactiveTrackColor = Color(0xFFE7D8CC),
+    activeTickColor = Color(0xFFFFF8F1),
+    inactiveTickColor = Color(0xFFBFAE9F)
+)
+
+@Composable
+private fun CollectionsScreen(
+    notes: List<NotePreview>,
+    extraCollections: List<CreatedCollection> = emptyList(),
+    deletedNames: Set<String> = emptySet(),
+    onOpenCollection: (CreatedCollection) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val palette = collectionPalette
     val names = listOf("Идеи", "Личное", "Места", "Работа", "Чтение")
+    val descriptions = mapOf(
+        "Идеи" to "Мысли, наброски и планы, к которым хочется вернуться.",
+        "Личное" to "Заметки о важных событиях, привычках и повседневной жизни.",
+        "Места" to "Адреса и места, которые хочется запомнить или посетить.",
+        "Работа" to "Материалы, задачи и заметки по рабочим проектам.",
+        "Чтение" to "Книги, статьи и заметки о прочитанном. Здесь будут собираться важные цитаты, новые идеи и личные выводы, к которым хочется возвращаться."
+    )
     var alphabetical by remember { mutableStateOf(true) }
-    val collections = names.mapIndexed { index, name ->
-        Triple(name, notes.count { name in it.collectionNames }, palette[index])
-    }.let { if (alphabetical) it.sortedBy { item -> item.first } else it }
+    val allCollections = names.filterNot { it in deletedNames }.map { name ->
+        val index = names.indexOf(name)
+        extraCollections.find { it.name == name }
+            ?: CreatedCollection(name, descriptions[name].orEmpty(), palette[index], stablePatternSeed(name))
+    } + extraCollections.filterNot { it.name in names || it.name in deletedNames }
+    val collections = allCollections.map { collection ->
+        Quadruple(collection, notes.count { collection.name in it.collectionNames }, collection.color, collection.patternSeed)
+    }
+    val visibleCollections = if (alphabetical) collections.sortedBy { it.first.name } else collections
 
     Column(modifier = modifier) {
         Column(
@@ -1257,10 +1601,10 @@ private fun CollectionsScreen(notes: List<NotePreview>, modifier: Modifier = Mod
             contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 18.dp, end = 18.dp, bottom = 92.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            items(collections.chunked(2)) { rowItems ->
+            items(visibleCollections.chunked(2)) { rowItems ->
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     rowItems.forEachIndexed { index, item ->
-                        CollectionCard(item.first, item.second, item.third, patternIndex = collections.indexOf(item), modifier = Modifier.weight(1f))
+                        CollectionCard(item.first.name, item.second, item.third, item.fourth, modifier = Modifier.weight(1f), onClick = { onOpenCollection(item.first) })
                     }
                     if (rowItems.size == 1) Spacer(Modifier.weight(1f))
                 }
@@ -1270,55 +1614,281 @@ private fun CollectionsScreen(notes: List<NotePreview>, modifier: Modifier = Mod
 }
 
 @Composable
-private fun CollectionCard(name: String, noteCount: Int, color: Color, patternIndex: Int, modifier: Modifier = Modifier) {
-    Box(
-        modifier = modifier.height(140.dp).clip(RoundedCornerShape(24.dp)).background(color)
-            .border(1.dp, color.copy(alpha = .88f), RoundedCornerShape(24.dp))
-    ) {
-        Canvas(Modifier.fillMaxSize()) {
-            val line = color.copy(red = (color.red * .66f).coerceAtMost(1f), green = (color.green * .66f).coerceAtMost(1f), blue = (color.blue * .66f).coerceAtMost(1f), alpha = .32f)
-            val w = size.width; val h = size.height
-            when (patternIndex % 5) {
-                0 -> {
-                    drawArc(line, 185f, 170f, false, Offset(w * .16f, h * .03f), androidx.compose.ui.geometry.Size(w * .52f, h * .68f), style = Stroke(1.4.dp.toPx()))
-                    drawArc(line, 205f, 125f, false, Offset(w * .22f, h * .09f), androidx.compose.ui.geometry.Size(w * .40f, h * .53f), style = Stroke(1.dp.toPx()))
-                    drawOval(line, Offset(w * .20f, h * .22f), androidx.compose.ui.geometry.Size(w * .24f, h * .13f))
-                    drawCircle(line, 2.5.dp.toPx(), Offset(w * .76f, h * .25f)); drawCircle(line, 2.dp.toPx(), Offset(w * .80f, h * .55f))
-                    drawLine(line, Offset(w * .38f, h * .79f), Offset(w * .63f, h * .12f), 1.dp.toPx())
-                }
-                1 -> {
-                    drawOval(line, Offset(w * .48f, h * .12f), androidx.compose.ui.geometry.Size(w * .43f, h * .28f), style = Stroke(1.3.dp.toPx()))
-                    drawOval(line, Offset(w * .55f, h * .17f), androidx.compose.ui.geometry.Size(w * .32f, h * .18f), style = Stroke(1.dp.toPx()))
-                    drawLine(line, Offset(w * .17f, h * .66f), Offset(w * .84f, h * .13f), 1.dp.toPx())
-                    drawLine(line, Offset(w * .44f, h * .51f), Offset(w * .79f, h * .24f), 1.dp.toPx())
-                    drawCircle(line, 2.dp.toPx(), Offset(w * .25f, h * .35f)); drawCircle(line, 1.5.dp.toPx(), Offset(w * .34f, h * .43f))
-                }
-                2 -> {
-                    drawOval(line, Offset(w * .46f, h * .12f), androidx.compose.ui.geometry.Size(w * .46f, h * .47f), style = Stroke(1.2.dp.toPx()))
-                    drawOval(line, Offset(w * .51f, h * .21f), androidx.compose.ui.geometry.Size(w * .35f, h * .24f), style = Stroke(1.dp.toPx()))
-                    drawLine(line, Offset(w * .12f, h * .70f), Offset(w * .77f, h * .18f), 1.2.dp.toPx())
-                    drawOval(line, Offset(w * .57f, h * .31f), androidx.compose.ui.geometry.Size(w * .31f, h * .1f), style = Stroke(1.dp.toPx()))
-                    drawCircle(line, 2.5.dp.toPx(), Offset(w * .27f, h * .40f)); drawCircle(line, 2.dp.toPx(), Offset(w * .38f, h * .63f))
-                }
-                3 -> {
-                    drawArc(line, 180f, 180f, false, Offset(w * .27f, h * .10f), androidx.compose.ui.geometry.Size(w * .58f, h * .55f), style = Stroke(1.3.dp.toPx()))
-                    drawArc(line, 190f, 155f, false, Offset(w * .33f, h * .17f), androidx.compose.ui.geometry.Size(w * .46f, h * .43f), style = Stroke(1.dp.toPx()))
-                    drawLine(line, Offset(w * .12f, h * .25f), Offset(w * .87f, h * .25f), 1.dp.toPx())
-                    drawRoundRect(line, Offset(w * .24f, h * .34f), androidx.compose.ui.geometry.Size(w * .10f, w * .10f), androidx.compose.ui.geometry.CornerRadius(3.dp.toPx()), style = Stroke(1.dp.toPx()))
-                    drawCircle(line, 2.dp.toPx(), Offset(w * .50f, h * .38f))
-                }
-                else -> {
-                    val stem = androidx.compose.ui.graphics.Path().apply { moveTo(w * .38f, h * .13f); cubicTo(w * .43f, h * .36f, w * .61f, h * .53f, w * .78f, h * .67f) }
-                    drawPath(stem, line, style = Stroke(1.2.dp.toPx()))
-                    repeat(5) { i ->
-                        val x = w * (.35f + i * .075f); val y = h * (.18f + i * .085f)
-                        val side = if (i % 2 == 0) -1f else 1f
-                        drawOval(line, Offset(x + side * w * .045f, y), androidx.compose.ui.geometry.Size(w * .17f, h * .11f), style = Stroke(1.1.dp.toPx()))
+private fun CollectionViewScreen(
+    collection: CreatedCollection,
+    notes: List<NotePreview>,
+    onBack: () -> Unit,
+    onOpenNote: (NotePreview) -> Unit,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit
+) {
+    var showActions by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    Column(Modifier.fillMaxSize()) {
+        Row(
+            Modifier.fillMaxWidth()
+                .padding(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding())
+                .height(60.dp).padding(horizontal = 20.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(Modifier.clickable(onClick = onBack), verticalAlignment = Alignment.CenterVertically) {
+                IconMark(IconKind.ChevronBack, Color(0xFFB96859), Modifier.size(19.dp))
+                Text("  Коллекции", color = Color(0xFFB96859), fontSize = 14.sp)
+            }
+            Spacer(Modifier.weight(1f))
+            CircleAction(Icons.Filled.Edit, onEdit)
+            Spacer(Modifier.size(10.dp))
+            CircleAction(Icons.Filled.MoreHoriz) { showActions = true }
+        }
+        LazyColumn(
+            modifier = Modifier.weight(1f),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 18.dp, end = 18.dp, top = 4.dp, bottom = 82.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            item {
+                Column(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(25.dp))
+                        .background(collection.color).border(1.dp, collection.color.copy(alpha = .8f), RoundedCornerShape(25.dp))
+                ) {
+                    Canvas(Modifier.fillMaxWidth().height(190.dp).padding(horizontal = 14.dp, vertical = 8.dp)) {
+                        drawCollectionPattern(collection.color, collection.patternSeed)
                     }
-                    drawCircle(line, 2.dp.toPx(), Offset(w * .77f, h * .72f)); drawCircle(line, 1.5.dp.toPx(), Offset(w * .24f, h * .24f))
+                    Column(Modifier.padding(start = 20.dp, end = 20.dp, bottom = 18.dp)) {
+                        Text("КОЛЛЕКЦИЯ", color = Color(0xFF71847C), fontSize = 10.sp, letterSpacing = 1.5.sp)
+                        Spacer(Modifier.height(6.dp))
+                        Text(collection.name, color = Ink, fontSize = 34.sp, lineHeight = 40.sp, fontFamily = FontFamily.Serif)
+                        if (collection.description.isNotBlank()) {
+                            Spacer(Modifier.height(5.dp))
+                            Text(collection.description, color = Color(0xFF67746E), fontSize = 14.sp, lineHeight = 20.sp)
+                        }
+                    }
+                }
+            }
+            item {
+                Text("Заметки", color = Ink, fontSize = 26.sp, fontFamily = FontFamily.Serif, modifier = Modifier.padding(top = 2.dp))
+            }
+            if (notes.isEmpty()) {
+                item {
+                    Text("В этой коллекции пока нет заметок", color = MutedInk, fontSize = 14.sp,
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                }
+            } else items(notes) { note -> NoteCard(note, onClick = { onOpenNote(note) }) }
+        }
+    }
+    if (showActions) {
+        Box(Modifier.fillMaxSize()) {
+            Box(Modifier.fillMaxSize().background(Color(0x990F0D0C)).clickable { showActions = false })
+            Column(
+                Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                    .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+                    .background(Color(0xFFFBF3EA)).padding(horizontal = 24.dp)
+                    .padding(bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 16.dp)
+            ) {
+                Box(Modifier.align(Alignment.CenterHorizontally).padding(top = 12.dp, bottom = 22.dp).size(width = 42.dp, height = 5.dp).clip(RoundedCornerShape(4.dp)).background(Color(0xFFD4C3B4)))
+                Text("Действия с коллекцией", color = Ink, fontSize = 30.sp, fontFamily = FontFamily.Serif, modifier = Modifier.padding(bottom = 22.dp))
+                NoteActionRow(Icons.Filled.IosShare, "Поделиться") {
+                    val content = buildString {
+                        append(collection.name)
+                        if (collection.description.isNotBlank()) append("\n\n${collection.description}")
+                        if (notes.isNotEmpty()) append("\n\nЗаметки: ${notes.joinToString { it.title }}")
+                    }
+                    val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, content)
+                    context.startActivity(Intent.createChooser(send, "Поделиться коллекцией"))
+                    showActions = false
+                }
+                NoteActionDivider()
+                NoteActionRow(Icons.Filled.ContentCopy, "Скопировать") {
+                    val clipboard = context.getSystemService(ClipboardManager::class.java)
+                    val content = buildString {
+                        append(collection.name)
+                        if (collection.description.isNotBlank()) append("\n\n${collection.description}")
+                        if (notes.isNotEmpty()) append("\n\nЗаметки: ${notes.joinToString { it.title }}")
+                    }
+                    clipboard.setPrimaryClip(ClipData.newPlainText(collection.name, content))
+                    Toast.makeText(context, "Коллекция скопирована", Toast.LENGTH_SHORT).show()
+                    showActions = false
+                }
+                NoteActionDivider()
+                NoteActionRow(Icons.Filled.DeleteOutline, "Удалить коллекцию", destructive = true) { onDelete() }
+                NoteActionDivider()
+                Box(Modifier.fillMaxWidth().height(64.dp).clip(RoundedCornerShape(12.dp)).clickable { showActions = false }, contentAlignment = Alignment.Center) {
+                    Text("Закрыть", color = Color(0xFFB96859), fontSize = 18.sp)
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun CircleAction(icon: androidx.compose.ui.graphics.vector.ImageVector, onClick: () -> Unit) {
+    Box(Modifier.size(38.dp).clip(CircleShape).background(Color(0xFFFFFAF5)).border(1.dp, CardBorder, CircleShape)
+        .clickable(onClick = onClick), contentAlignment = Alignment.Center) {
+        Icon(icon, contentDescription = null, tint = MutedInk, modifier = Modifier.size(21.dp))
+    }
+}
+
+private data class Quadruple<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
+
+private fun stablePatternSeed(value: String): Int = value.hashCode() * 31 + 0x4E4F4441
+private fun Random.range(from: Float, until: Float): Float = from + (until - from) * nextFloat()
+
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawCollectionPattern(color: Color, seed: Int) {
+    val random = Random(seed)
+    val ink = Color(
+        red = (color.red * .59f).coerceIn(0f, 1f),
+        green = (color.green * .59f).coerceIn(0f, 1f),
+        blue = (color.blue * .59f).coerceIn(0f, 1f),
+        alpha = .3f
+    )
+    val w = size.width
+    val h = size.height
+    val center = Offset(w * random.range(.43f, .8f), h * random.range(.18f, .6f))
+    val radius = w * random.range(.19f, .34f)
+    val stroke = Stroke(random.range(1f, 1.65f) * density)
+    // Choose a motif family, then vary its position, scale and details with the
+    // same seed. The rules keep the image cohesive while the seed makes it repeatable.
+    when (random.nextInt(10)) {
+        0 -> { // nested orbit and small satellites
+            repeat(random.nextInt(3, 6)) { i ->
+                val r = radius * (1f - i * .13f)
+                drawOval(ink, Offset(center.x - r, center.y - r * .56f), Size(r * 2f, r * 1.12f), style = stroke)
+            }
+            repeat(5) { i ->
+                val angle = i * (Math.PI.toFloat() * .4f) + random.range(-.2f, .2f)
+                drawCircle(ink, random.range(1.3f, 2.7f) * density, Offset(center.x + kotlin.math.cos(angle) * radius * 1.2f, center.y + kotlin.math.sin(angle) * radius * .7f))
+            }
+        }
+        1 -> { // botanical branch
+            val start = Offset(center.x - radius * .65f, center.y + radius * .8f)
+            val end = Offset(center.x + radius * .62f, center.y - radius * .72f)
+            val stem = androidx.compose.ui.graphics.Path().apply {
+                moveTo(start.x, start.y)
+                cubicTo(center.x - radius * .2f, center.y + radius * .2f, center.x + radius * .08f, center.y - radius * .32f, end.x, end.y)
+            }
+            drawPath(stem, ink, style = stroke)
+            repeat(5) { i ->
+                val t = (i + 1) / 6f
+                val x = start.x + (end.x - start.x) * t
+                val y = start.y + (end.y - start.y) * t
+                val side = if (i % 2 == 0) -1f else 1f
+                drawOval(ink, Offset(x + side * radius * .12f, y - radius * .12f), Size(radius * .42f, radius * .19f), style = stroke)
+            }
+        }
+        2 -> { // topographic flowing contours
+            repeat(5) { i ->
+                val inset = i * radius * .13f
+                val path = androidx.compose.ui.graphics.Path().apply {
+                    moveTo(center.x - radius + inset, center.y - radius * .38f + inset * .3f)
+                    cubicTo(center.x - radius * .7f, center.y - radius * .9f + inset, center.x + radius * .8f - inset, center.y - radius * .45f, center.x + radius - inset, center.y + radius * .05f)
+                    cubicTo(center.x + radius * .75f, center.y + radius * .7f - inset, center.x - radius * .55f, center.y + radius * .65f, center.x - radius + inset, center.y - radius * .38f + inset * .3f)
+                }
+                drawPath(path, ink, style = stroke)
+            }
+        }
+        3 -> { // soft geometric facets
+            repeat(4) { i ->
+                val angle = i * (Math.PI.toFloat() / 4f) + random.range(-.15f, .15f)
+                val x = center.x + kotlin.math.cos(angle) * radius
+                val y = center.y + kotlin.math.sin(angle) * radius * .7f
+                drawLine(ink, center, Offset(x, y), stroke.width, cap = StrokeCap.Round)
+                drawCircle(ink, radius * .12f, Offset(x, y), style = stroke)
+            }
+            drawOval(ink, Offset(center.x - radius * .55f, center.y - radius * .32f), Size(radius * 1.1f, radius * .64f), style = stroke)
+        }
+        4 -> { // scattered hand drawn marks
+            repeat(9) {
+                val x = random.range(.14f, .88f) * w
+                val y = random.range(.12f, .75f) * h
+                val r = random.range(2.5f, 7f) * density
+                if (random.nextBoolean()) drawCircle(ink, r, Offset(x, y), style = stroke)
+                else drawArc(ink, random.range(0f, 300f), random.range(100f, 230f), false, Offset(x - r, y - r), Size(r * 2f, r * 1.5f), style = stroke)
+            }
+        }
+        5 -> { // loose parallel waves
+            val baseX = w * random.range(.15f, .52f)
+            val baseY = h * random.range(.18f, .43f)
+            repeat(random.nextInt(4, 8)) { i ->
+                val gap = i * random.range(5f, 9f) * density
+                val wave = androidx.compose.ui.graphics.Path().apply {
+                    moveTo(baseX - radius * .9f, baseY + gap)
+                    cubicTo(baseX - radius * .3f, baseY - radius * .55f + gap, baseX + radius * .25f, baseY + radius * .52f + gap, baseX + radius * 1.05f, baseY - radius * .08f + gap)
+                }
+                drawPath(wave, ink, style = stroke)
+            }
+        }
+        6 -> { // imperfect rosette
+            val petals = random.nextInt(5, 9)
+            repeat(petals) { i ->
+                val angle = (i * 360f / petals) * (Math.PI.toFloat() / 180f)
+                val p = Offset(center.x + kotlin.math.cos(angle) * radius * .48f, center.y + kotlin.math.sin(angle) * radius * .34f)
+                drawOval(ink, Offset(p.x - radius * .27f, p.y - radius * .12f), Size(radius * .54f, radius * .24f), style = stroke)
+                drawCircle(ink, radius * .08f, center)
+            }
+        }
+        7 -> { // fan of offset arches
+            val archCenter = Offset(w * random.range(.38f, .77f), h * random.range(.25f, .62f))
+            repeat(random.nextInt(4, 8)) { i ->
+                val inset = i * radius * .12f
+                drawArc(ink, random.range(185f, 220f), random.range(115f, 165f), false,
+                    Offset(archCenter.x - radius + inset, archCenter.y - radius * .6f + inset),
+                    Size((radius * 2f - inset * 2f).coerceAtLeast(1f), (radius * 1.45f - inset).coerceAtLeast(1f)), style = stroke)
+            }
+            repeat(3) { i -> drawCircle(ink, (1.5f + i * .45f) * density, Offset(archCenter.x + radius * .8f, archCenter.y + i * 8f * density)) }
+        }
+        8 -> { // sparse tile and dash arrangement
+            val columns = random.nextInt(3, 5)
+            val rows = random.nextInt(2, 4)
+            val cellW = radius * .47f
+            val cellH = radius * .42f
+            repeat(columns * rows) { i ->
+                val col = i % columns
+                val row = i / columns
+                if (random.nextFloat() > .28f) {
+                    val x = center.x - cellW * columns * .5f + col * cellW
+                    val y = center.y - cellH * rows * .5f + row * cellH
+                    val rect = Offset(x, y)
+                    if (random.nextBoolean()) drawRoundRect(ink, rect, Size(cellW * .64f, cellH * .64f), androidx.compose.ui.geometry.CornerRadius(5f * density), style = stroke)
+                    else drawLine(ink, Offset(x, y + cellH * .3f), Offset(x + cellW * .68f, y + cellH * .3f), stroke.width, cap = StrokeCap.Round)
+                }
+            }
+        }
+        else -> { // branching sprig with varied leaf spacing
+            val stem = androidx.compose.ui.graphics.Path().apply {
+                moveTo(center.x - radius * .7f, center.y + radius * .52f)
+                cubicTo(center.x - radius * .15f, center.y + radius * .3f, center.x + radius * .18f, center.y - radius * .4f, center.x + radius * .7f, center.y - radius * .65f)
+            }
+            drawPath(stem, ink, style = stroke)
+            repeat(random.nextInt(4, 7)) { i ->
+                val t = (i + 1) / 7f
+                val x = center.x - radius * .7f + radius * 1.4f * t
+                val y = center.y + radius * .52f - radius * 1.17f * t
+                val side = if (i % 2 == 0) -1f else 1f
+                val leaf = androidx.compose.ui.graphics.Path().apply {
+                    moveTo(x, y)
+                    quadraticTo(x + side * radius * .42f, y - radius * .28f, x + side * radius * .38f, y - radius * .05f)
+                    quadraticTo(x + side * radius * .2f, y + radius * .12f, x, y)
+                }
+                drawPath(leaf, ink, style = stroke)
+            }
+        }
+    }
+}
+
+@Composable
+private fun CollectionCard(
+    name: String,
+    noteCount: Int,
+    color: Color,
+    patternSeed: Int,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit = {}
+) {
+    Box(
+        modifier = modifier.height(140.dp).clip(RoundedCornerShape(24.dp)).background(color)
+            .border(1.dp, color.copy(alpha = .88f), RoundedCornerShape(24.dp))
+            .clickable(onClick = onClick)
+    ) {
+        Canvas(Modifier.fillMaxSize()) { drawCollectionPattern(color, patternSeed) }
         Column(Modifier.align(Alignment.BottomStart).padding(horizontal = 16.dp, vertical = 14.dp)) {
             Text(name, color = Ink, fontSize = 25.sp, lineHeight = 29.sp, fontFamily = FontFamily.Serif, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.height(3.dp))
