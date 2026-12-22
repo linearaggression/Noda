@@ -197,7 +197,12 @@ fun NotesScreen() {
         val horizontal = 20.dp
         Box(modifier = Modifier.fillMaxSize()) {
             BackgroundArt()
-            Column(modifier = Modifier.fillMaxSize()) {
+            if (selectedTab == "Коллекции") {
+                CollectionsScreen(
+                    notes = allNotes,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else Column(modifier = Modifier.fillMaxSize()) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -340,7 +345,7 @@ fun NotesScreen() {
                     .size(56.dp)
                     .clip(CircleShape)
                     .background(Accent)
-                    .clickable { showNoteEditor = true }
+                    .clickable { if (selectedTab == "Заметки") showNoteEditor = true }
             ) {
                 Canvas(Modifier.fillMaxSize().padding(19.dp)) {
                     val stroke = 2.5.dp.toPx()
@@ -1208,6 +1213,118 @@ private fun CollectionPill(label: String) {
         modifier = Modifier.clip(RoundedCornerShape(24.dp)).background(Color(0xFFFFF8F1))
             .border(1.dp, CardBorder, RoundedCornerShape(24.dp)).padding(horizontal = 14.dp, vertical = 8.dp)
     ) { Text(label, color = MutedInk, fontSize = 14.sp, fontFamily = FontFamily.Serif) }
+}
+
+@Composable
+private fun CollectionsScreen(notes: List<NotePreview>, modifier: Modifier = Modifier) {
+    val palette = listOf(
+        Color(0xFFEBD6C8), Color(0xFFE9E6D0), Color(0xFFD4E3DF),
+        Color(0xFFE2DAE8), Color(0xFFD8E5D9)
+    )
+    val names = listOf("Идеи", "Личное", "Места", "Работа", "Чтение")
+    var alphabetical by remember { mutableStateOf(true) }
+    val collections = names.mapIndexed { index, name ->
+        Triple(name, notes.count { name in it.collectionNames }, palette[index])
+    }.let { if (alphabetical) it.sortedBy { item -> item.first } else it }
+
+    Column(modifier = modifier) {
+        Column(
+            modifier = Modifier.fillMaxWidth()
+                .padding(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding())
+                .padding(horizontal = 20.dp)
+        ) {
+            Spacer(Modifier.height(20.dp))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("ТВОИ КОЛЛЕКЦИИ", color = Color(0xFF9B8275), fontSize = 12.sp, letterSpacing = 2.2.sp, fontWeight = FontWeight.Medium)
+                Box(Modifier.size(48.dp).clip(CircleShape).background(Color(0xFFE9D9C9)).border(1.dp, Color(0xFFD8C5B4), CircleShape), contentAlignment = Alignment.Center) {
+                    Text("И", color = Color(0xFF6D5142), fontSize = 20.sp, fontFamily = FontFamily.Serif)
+                }
+            }
+            Spacer(Modifier.height(20.dp))
+            Row(
+                modifier = Modifier.clip(RoundedCornerShape(14.dp)).background(Color(0xFFFFF8F1).copy(alpha = .92f))
+                    .border(1.dp, CardBorder, RoundedCornerShape(14.dp)).clickable { alphabetical = !alphabetical }
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconMark(IconKind.Sort, Color(0xFF806D61), Modifier.size(18.dp))
+                Text(if (alphabetical) "  По названию" else "  По умолчанию", color = MutedInk, fontSize = 13.sp)
+            }
+            Spacer(Modifier.height(12.dp))
+        }
+        LazyColumn(
+            modifier = Modifier.weight(1f),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 18.dp, end = 18.dp, bottom = 92.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            items(collections.chunked(2)) { rowItems ->
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    rowItems.forEachIndexed { index, item ->
+                        CollectionCard(item.first, item.second, item.third, patternIndex = collections.indexOf(item), modifier = Modifier.weight(1f))
+                    }
+                    if (rowItems.size == 1) Spacer(Modifier.weight(1f))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CollectionCard(name: String, noteCount: Int, color: Color, patternIndex: Int, modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier.height(140.dp).clip(RoundedCornerShape(24.dp)).background(color)
+            .border(1.dp, color.copy(alpha = .88f), RoundedCornerShape(24.dp))
+    ) {
+        Canvas(Modifier.fillMaxSize()) {
+            val line = color.copy(red = (color.red * .66f).coerceAtMost(1f), green = (color.green * .66f).coerceAtMost(1f), blue = (color.blue * .66f).coerceAtMost(1f), alpha = .32f)
+            val w = size.width; val h = size.height
+            when (patternIndex % 5) {
+                0 -> {
+                    drawArc(line, 185f, 170f, false, Offset(w * .16f, h * .03f), androidx.compose.ui.geometry.Size(w * .52f, h * .68f), style = Stroke(1.4.dp.toPx()))
+                    drawArc(line, 205f, 125f, false, Offset(w * .22f, h * .09f), androidx.compose.ui.geometry.Size(w * .40f, h * .53f), style = Stroke(1.dp.toPx()))
+                    drawOval(line, Offset(w * .20f, h * .22f), androidx.compose.ui.geometry.Size(w * .24f, h * .13f))
+                    drawCircle(line, 2.5.dp.toPx(), Offset(w * .76f, h * .25f)); drawCircle(line, 2.dp.toPx(), Offset(w * .80f, h * .55f))
+                    drawLine(line, Offset(w * .38f, h * .79f), Offset(w * .63f, h * .12f), 1.dp.toPx())
+                }
+                1 -> {
+                    drawOval(line, Offset(w * .48f, h * .12f), androidx.compose.ui.geometry.Size(w * .43f, h * .28f), style = Stroke(1.3.dp.toPx()))
+                    drawOval(line, Offset(w * .55f, h * .17f), androidx.compose.ui.geometry.Size(w * .32f, h * .18f), style = Stroke(1.dp.toPx()))
+                    drawLine(line, Offset(w * .17f, h * .66f), Offset(w * .84f, h * .13f), 1.dp.toPx())
+                    drawLine(line, Offset(w * .44f, h * .51f), Offset(w * .79f, h * .24f), 1.dp.toPx())
+                    drawCircle(line, 2.dp.toPx(), Offset(w * .25f, h * .35f)); drawCircle(line, 1.5.dp.toPx(), Offset(w * .34f, h * .43f))
+                }
+                2 -> {
+                    drawOval(line, Offset(w * .46f, h * .12f), androidx.compose.ui.geometry.Size(w * .46f, h * .47f), style = Stroke(1.2.dp.toPx()))
+                    drawOval(line, Offset(w * .51f, h * .21f), androidx.compose.ui.geometry.Size(w * .35f, h * .24f), style = Stroke(1.dp.toPx()))
+                    drawLine(line, Offset(w * .12f, h * .70f), Offset(w * .77f, h * .18f), 1.2.dp.toPx())
+                    drawOval(line, Offset(w * .57f, h * .31f), androidx.compose.ui.geometry.Size(w * .31f, h * .1f), style = Stroke(1.dp.toPx()))
+                    drawCircle(line, 2.5.dp.toPx(), Offset(w * .27f, h * .40f)); drawCircle(line, 2.dp.toPx(), Offset(w * .38f, h * .63f))
+                }
+                3 -> {
+                    drawArc(line, 180f, 180f, false, Offset(w * .27f, h * .10f), androidx.compose.ui.geometry.Size(w * .58f, h * .55f), style = Stroke(1.3.dp.toPx()))
+                    drawArc(line, 190f, 155f, false, Offset(w * .33f, h * .17f), androidx.compose.ui.geometry.Size(w * .46f, h * .43f), style = Stroke(1.dp.toPx()))
+                    drawLine(line, Offset(w * .12f, h * .25f), Offset(w * .87f, h * .25f), 1.dp.toPx())
+                    drawRoundRect(line, Offset(w * .24f, h * .34f), androidx.compose.ui.geometry.Size(w * .10f, w * .10f), androidx.compose.ui.geometry.CornerRadius(3.dp.toPx()), style = Stroke(1.dp.toPx()))
+                    drawCircle(line, 2.dp.toPx(), Offset(w * .50f, h * .38f))
+                }
+                else -> {
+                    val stem = androidx.compose.ui.graphics.Path().apply { moveTo(w * .38f, h * .13f); cubicTo(w * .43f, h * .36f, w * .61f, h * .53f, w * .78f, h * .67f) }
+                    drawPath(stem, line, style = Stroke(1.2.dp.toPx()))
+                    repeat(5) { i ->
+                        val x = w * (.35f + i * .075f); val y = h * (.18f + i * .085f)
+                        val side = if (i % 2 == 0) -1f else 1f
+                        drawOval(line, Offset(x + side * w * .045f, y), androidx.compose.ui.geometry.Size(w * .17f, h * .11f), style = Stroke(1.1.dp.toPx()))
+                    }
+                    drawCircle(line, 2.dp.toPx(), Offset(w * .77f, h * .72f)); drawCircle(line, 1.5.dp.toPx(), Offset(w * .24f, h * .24f))
+                }
+            }
+        }
+        Column(Modifier.align(Alignment.BottomStart).padding(horizontal = 16.dp, vertical = 14.dp)) {
+            Text(name, color = Ink, fontSize = 25.sp, lineHeight = 29.sp, fontFamily = FontFamily.Serif, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.height(3.dp))
+            Text("$noteCount ${if (noteCount == 1) "заметка" else if (noteCount in 2..4) "заметки" else "заметок"}", color = Color(0xFF76675D), fontSize = 13.sp)
+        }
+    }
 }
 
 @Composable
