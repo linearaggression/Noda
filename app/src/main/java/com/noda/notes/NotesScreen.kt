@@ -28,6 +28,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DatePickerDefaults
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DateRangePicker
@@ -40,6 +41,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -134,6 +136,8 @@ private fun formatDateRange(start: Long?, end: Long?): String {
 
 @Composable
 fun NotesScreen() {
+    val userNotes = remember { androidx.compose.runtime.mutableStateListOf<NotePreview>() }
+    var showNoteEditor by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     var selectedTab by remember { mutableStateOf("Заметки") }
     var sortNewestFirst by remember { mutableStateOf(true) }
@@ -146,9 +150,10 @@ fun NotesScreen() {
     var draftOnlyWithImages by remember { mutableStateOf(false) }
     var draftStartDate by remember { mutableStateOf<Long?>(null) }
     var draftEndDate by remember { mutableStateOf<Long?>(null) }
-    val collections = remember { previewNotes.map { it.collection }.distinct() }
-    val notes = remember(query, sortNewestFirst, selectedCollections, onlyWithImages, selectedStartDate, selectedEndDate) {
-        val filtered = previewNotes.filter {
+    val allNotes = remember(userNotes.size) { userNotes.toList() + previewNotes }
+    val collections = remember(allNotes) { allNotes.map { it.collection }.distinct() }
+    val notes = remember(allNotes, query, sortNewestFirst, selectedCollections, onlyWithImages, selectedStartDate, selectedEndDate) {
+        val filtered = allNotes.filter {
             val matchesQuery = query.isBlank() || it.title.contains(query, ignoreCase = true) ||
                 it.excerpt.contains(query, ignoreCase = true)
             val matchesCollection = selectedCollections.isEmpty() || it.collection in selectedCollections
@@ -312,7 +317,7 @@ fun NotesScreen() {
                     .size(56.dp)
                     .clip(CircleShape)
                     .background(Accent)
-                    .clickable { }
+                    .clickable { showNoteEditor = true }
             ) {
                 Canvas(Modifier.fillMaxSize().padding(19.dp)) {
                     val stroke = 2.5.dp.toPx()
@@ -363,7 +368,235 @@ fun NotesScreen() {
                 onDismiss = { showFilters = false }
             )
         }
+        if (showNoteEditor) {
+            NoteEditorScreen(
+                collections = collections,
+                availableNotes = allNotes,
+                onBack = { showNoteEditor = false },
+                onSave = { title, body ->
+                    userNotes.add(
+                        0,
+                        NotePreview(
+                            collection = "Личное",
+                            title = title,
+                            excerpt = body,
+                            date = "сегодня"
+                        )
+                    )
+                    showNoteEditor = false
+                }
+            )
+        }
     }
+}
+
+@Composable
+private fun NoteEditorScreen(
+    collections: List<String>,
+    availableNotes: List<NotePreview>,
+    onBack: () -> Unit,
+    onSave: (String, String) -> Unit
+) {
+    var title by remember { mutableStateOf("") }
+    var body by remember { mutableStateOf("") }
+    var selectedCollections by remember { mutableStateOf(emptySet<String>()) }
+    var selectedLinks by remember { mutableStateOf(emptySet<String>()) }
+    var dialog by remember { mutableStateOf<String?>(null) }
+    val now = remember { SimpleDateFormat("d MMMM yyyy · HH:mm", Locale.forLanguageTag("ru")).format(Date()) }
+
+    Box(modifier = Modifier.fillMaxSize().background(Paper)) {
+        BackgroundArt()
+        Column(modifier = Modifier.fillMaxSize()) {
+            Row(
+                modifier = Modifier.fillMaxWidth()
+                    .padding(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding())
+                    .height(56.dp).padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    modifier = Modifier.clip(RoundedCornerShape(20.dp)).clickable(onClick = onBack)
+                        .padding(end = 16.dp, top = 8.dp, bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconMark(IconKind.ChevronBack, Color(0xFFB96859), Modifier.size(19.dp))
+                    Text("  Заметки", color = Color(0xFFB96859), fontSize = 14.sp)
+                }
+                Spacer(Modifier.weight(1f))
+                Text(
+                    "Сохранить",
+                    modifier = Modifier.clip(RoundedCornerShape(10.dp))
+                        .clickable { if (title.isNotBlank() || body.isNotBlank()) onSave(title.ifBlank { "Без названия" }, body) }
+                        .padding(horizontal = 10.dp, vertical = 9.dp),
+                    color = Color(0xFFB96859), fontSize = 14.sp, fontWeight = FontWeight.Medium
+                )
+            }
+
+            Column(
+                modifier = Modifier.weight(1f).verticalScroll(rememberScrollState())
+                    .padding(horizontal = 18.dp).padding(bottom = 16.dp)
+            ) {
+                Column(modifier = Modifier.fillMaxWidth().heightIn(min = 360.dp).padding(top = 12.dp)) {
+                    BasicTextField(
+                        value = title,
+                        onValueChange = { title = it },
+                        textStyle = MaterialTheme.typography.headlineSmall.copy(
+                            color = Ink, fontFamily = FontFamily.Serif, fontSize = 23.sp, lineHeight = 30.sp
+                        ),
+                        decorationBox = { field ->
+                            Box {
+                                if (title.isEmpty()) Text("Название заметки...", color = Color(0xFF806C60), fontSize = 22.sp, lineHeight = 29.sp, fontFamily = FontFamily.Serif)
+                                field()
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(Modifier.height(5.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(now, color = Color(0xFF75645A), fontSize = 11.sp)
+                        if (body.isNotEmpty()) {
+                            Text("   ${body.length} символов", color = Color(0xFF75645A), fontSize = 11.sp)
+                        }
+                    }
+                    Spacer(Modifier.height(16.dp))
+                    Box(modifier = Modifier.weight(1f, fill = false).fillMaxWidth().heightIn(min = 220.dp)) {
+                        BasicTextField(
+                            value = body,
+                            onValueChange = { body = it },
+                            textStyle = MaterialTheme.typography.bodyLarge.copy(color = Color(0xFF514740), fontSize = 15.sp, lineHeight = 23.sp),
+                            decorationBox = { field ->
+                                Box {
+                                    if (body.isEmpty()) Text("Текст заметки...", color = Color(0xFF806C60), fontSize = 14.sp)
+                                    field()
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 220.dp)
+                        )
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+                        EditorPhotoButton { dialog = "Фото" }
+                    }
+                }
+
+                Spacer(Modifier.height(13.dp))
+                EditorSectionHeader("Коллекции", if (selectedCollections.isEmpty()) "+ Добавить" else "${selectedCollections.size} выбрано") {
+                    dialog = "collections"
+                }
+                if (selectedCollections.isNotEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    EditorChips(selectedCollections.toList()) { value -> selectedCollections -= value }
+                } else {
+                    Spacer(Modifier.height(5.dp))
+                    Text(
+                        "Пока нет выбранных коллекций",
+                        modifier = Modifier.fillMaxWidth(),
+                        color = Color(0xFFA48F80),
+                        fontSize = 12.sp,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                    )
+                }
+                Spacer(Modifier.height(20.dp))
+                EditorSectionHeader("Связи с заметками", if (selectedLinks.isEmpty()) "+ Добавить" else "${selectedLinks.size} выбрано") {
+                    dialog = "links"
+                }
+                Spacer(Modifier.height(8.dp))
+                if (selectedLinks.isEmpty()) {
+                    Text("Пока нет связанных заметок", modifier = Modifier.fillMaxWidth(), color = Color(0xFFA48F80), fontSize = 12.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                } else EditorChips(selectedLinks.toList()) { value -> selectedLinks -= value }
+                Spacer(Modifier.height(10.dp))
+            }
+
+            Spacer(Modifier.height(WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()))
+        }
+        if (dialog != null) {
+            when (dialog) {
+                "collections" -> ChoiceDialog("Коллекции", collections, selectedCollections, { selectedCollections = it }, { dialog = null })
+                "links" -> {
+                    val choices = availableNotes.map { it.title }.filter { it.isNotBlank() }
+                    ChoiceDialog("Связанные заметки", choices, selectedLinks, { selectedLinks = it }, { dialog = null })
+                }
+                else -> AlertDialog(
+                    onDismissRequest = { dialog = null },
+                    title = { Text(dialog ?: "") },
+                    text = { Text("Эта функция появится позже.") },
+                    confirmButton = { TextButton(onClick = { dialog = null }) { Text("Понятно", color = Ink) } },
+                    containerColor = Color(0xFFFFFAF5)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun EditorPhotoButton(onClick: () -> Unit) {
+    Box(
+        modifier = Modifier.size(38.dp).clip(RoundedCornerShape(12.dp))
+            .background(Color(0xFFF8EFE6)).border(1.dp, CardBorder, RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        IconMark(IconKind.Photo, Color(0xFF806C60), Modifier.size(20.dp))
+    }
+}
+
+@Composable
+private fun EditorSectionHeader(title: String, action: String, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(title, modifier = Modifier.weight(1f), color = Ink, fontFamily = FontFamily.Serif, fontSize = 19.sp)
+        Text(
+            action,
+            modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable(onClick = onClick)
+                .padding(horizontal = 8.dp, vertical = 7.dp),
+            color = Color(0xFFBD5149), fontSize = 14.sp, fontWeight = FontWeight.Medium
+        )
+    }
+}
+
+@Composable
+private fun EditorChips(values: List<String>, onRemove: (String) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+        values.chunked(2).forEach { pair ->
+            Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                pair.forEach { value ->
+                    Text(
+                        "$value  ×",
+                        modifier = Modifier.weight(1f, fill = false)
+                            .clip(CircleShape).background(Color(0xFFFFFAF5))
+                            .border(1.dp, CardBorder, CircleShape)
+                            .clickable { onRemove(value) }
+                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                        color = MutedInk,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChoiceDialog(title: String, choices: List<String>, selected: Set<String>, onChange: (Set<String>) -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title, color = Ink) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                choices.forEach { choice ->
+                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable {
+                        onChange(if (choice in selected) selected - choice else selected + choice)
+                    }.padding(vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(choice, modifier = Modifier.weight(1f), color = Ink, fontSize = 14.sp)
+                        SelectionMark(choice in selected)
+                    }
+                }
+                if (choices.isEmpty()) Text("Пока ничего нет", color = MutedInk)
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Готово", color = Ink) } },
+        containerColor = Color(0xFFFFFAF5)
+    )
 }
 
 @Composable
@@ -749,7 +982,7 @@ private fun BottomBar(selected: String, onSelect: (String) -> Unit, modifier: Mo
     }
 }
 
-private enum class IconKind { Search, Filter, Sort, Back, Calendar, Home, Collection, Spark, Sun, EmptyNote }
+private enum class IconKind { Search, Filter, Sort, Back, ChevronBack, Calendar, Home, Collection, Spark, Sun, EmptyNote, Photo }
 
 @Composable
 private fun IconMark(kind: IconKind, tint: Color, modifier: Modifier = Modifier) {
@@ -780,6 +1013,9 @@ private fun IconMark(kind: IconKind, tint: Color, modifier: Modifier = Modifier)
             }
             IconKind.Back -> {
                 line(.82f, .5f, .18f, .5f); line(.18f, .5f, .45f, .23f); line(.18f, .5f, .45f, .77f)
+            }
+            IconKind.ChevronBack -> {
+                line(.68f, .12f, .32f, .5f); line(.32f, .5f, .68f, .88f)
             }
             IconKind.Calendar -> {
                 val r = s * .12f
@@ -826,6 +1062,21 @@ private fun IconMark(kind: IconKind, tint: Color, modifier: Modifier = Modifier)
                 line(.59f, .32f, .79f, .32f)
                 line(.34f, .49f, .66f, .49f)
                 line(.34f, .64f, .57f, .64f)
+            }
+            IconKind.Photo -> {
+                val radius = s * .09f
+                drawRoundRect(
+                    tint,
+                    Offset(s * .12f, s * .17f),
+                    Size(s * .76f, s * .66f),
+                    androidx.compose.ui.geometry.CornerRadius(radius),
+                    style = Stroke(stroke)
+                )
+                drawCircle(tint, radius = s * .075f, center = Offset(s * .68f, s * .36f))
+                line(.2f, .73f, .41f, .5f)
+                line(.41f, .5f, .55f, .64f)
+                line(.55f, .64f, .65f, .54f)
+                line(.65f, .54f, .81f, .72f)
             }
         }
     }
