@@ -1,6 +1,8 @@
-package com.noda.notes
+﻿package com.noda.notes
 
 import android.content.res.Configuration
+import android.graphics.BitmapFactory
+import android.net.Uri
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -25,6 +27,17 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.MoreHoriz
+import androidx.compose.material.icons.automirrored.filled.MenuBook
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.compose.material3.Icon
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -39,6 +52,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDateRangePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -79,7 +93,10 @@ private data class NotePreview(
     val excerpt: String,
     val date: String,
     val hasImage: Boolean = false,
-    val daysAgo: Int = 0
+    val daysAgo: Int = 0,
+    val relatedTitles: Set<String> = emptySet(),
+    val imageUri: String? = null,
+    val collectionNames: Set<String> = setOf(collection)
 )
 
 private val previewNotes = listOf(
@@ -138,6 +155,9 @@ private fun formatDateRange(start: Long?, end: Long?): String {
 fun NotesScreen() {
     val userNotes = remember { androidx.compose.runtime.mutableStateListOf<NotePreview>() }
     var showNoteEditor by remember { mutableStateOf(false) }
+    var creationDraftTitle by remember { mutableStateOf<String?>(null) }
+    val replacedPreviewTitles = remember { androidx.compose.runtime.mutableStateListOf<String>() }
+    var openedNote by remember { mutableStateOf<NotePreview?>(null) }
     var query by remember { mutableStateOf("") }
     var selectedTab by remember { mutableStateOf("Заметки") }
     var sortNewestFirst by remember { mutableStateOf(true) }
@@ -150,7 +170,10 @@ fun NotesScreen() {
     var draftOnlyWithImages by remember { mutableStateOf(false) }
     var draftStartDate by remember { mutableStateOf<Long?>(null) }
     var draftEndDate by remember { mutableStateOf<Long?>(null) }
-    val allNotes = remember(userNotes.size) { userNotes.toList() + previewNotes }
+    val allNotes = remember(userNotes.toList()) {
+        val saved = userNotes.toList()
+        saved + previewNotes.filterNot { preview -> preview.title in replacedPreviewTitles || saved.any { it.title == preview.title } }
+    }
     val collections = remember(allNotes) { allNotes.map { it.collection }.distinct() }
     val notes = remember(allNotes, query, sortNewestFirst, selectedCollections, onlyWithImages, selectedStartDate, selectedEndDate) {
         val filtered = allNotes.filter {
@@ -265,7 +288,7 @@ fun NotesScreen() {
                     ),
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
-                    items(notes) { note -> NoteCard(note) }
+                    items(notes) { note -> NoteCard(note, onClick = { openedNote = note }) }
                     if (notes.isEmpty()) {
                         item {
                             Column(
@@ -372,20 +395,26 @@ fun NotesScreen() {
             NoteEditorScreen(
                 collections = collections,
                 availableNotes = allNotes,
-                onBack = { showNoteEditor = false },
-                onSave = { title, body ->
-                    userNotes.add(
-                        0,
-                        NotePreview(
-                            collection = "Личное",
-                            title = title,
-                            excerpt = body,
-                            date = "сегодня"
-                        )
-                    )
-                    showNoteEditor = false
+                initialNote = null,
+                onBack = { showNoteEditor = false; creationDraftTitle = null },
+                onSave = { saved ->
+                    creationDraftTitle?.let { previous -> userNotes.removeAll { it.title == previous } }
+                    creationDraftTitle = saved.title
+                    userNotes.add(0, saved)
                 }
             )
+        }
+        openedNote?.let { note ->
+            NoteViewScreen(note, allNotes.filter { it.title in note.relatedTitles }.ifEmpty { allNotes.filter { it.title != note.title }.take(2) },
+                collections = collections,
+                availableNotes = allNotes.filterNot { it.title == note.title },
+                onBack = { openedNote = null },
+                onOpenNote = { openedNote = it },
+                onSave = { sourceTitle, previousTitle, saved ->
+                    replacedPreviewTitles.add(sourceTitle)
+                    userNotes.removeAll { it.title == previousTitle }
+                    userNotes.add(0, saved)
+                })
         }
     }
 }
@@ -394,15 +423,34 @@ fun NotesScreen() {
 private fun NoteEditorScreen(
     collections: List<String>,
     availableNotes: List<NotePreview>,
+    initialNote: NotePreview?,
     onBack: () -> Unit,
-    onSave: (String, String) -> Unit
+    onSave: (NotePreview) -> Unit
 ) {
-    var title by remember { mutableStateOf("") }
-    var body by remember { mutableStateOf("") }
-    var selectedCollections by remember { mutableStateOf(emptySet<String>()) }
-    var selectedLinks by remember { mutableStateOf(emptySet<String>()) }
+    var title by remember(initialNote) { mutableStateOf(initialNote?.title.orEmpty()) }
+    var body by remember(initialNote) { mutableStateOf(initialNote?.excerpt.orEmpty()) }
+    var selectedCollections by remember(initialNote) { mutableStateOf(initialNote?.collectionNames ?: emptySet()) }
+    var selectedLinks by remember(initialNote) { mutableStateOf(initialNote?.relatedTitles ?: emptySet()) }
+    var hasImage by remember(initialNote) { mutableStateOf(initialNote?.hasImage ?: false) }
+    var imageUri by remember(initialNote) { mutableStateOf(initialNote?.imageUri) }
     var dialog by remember { mutableStateOf<String?>(null) }
     val now = remember { SimpleDateFormat("d MMMM yyyy · HH:mm", Locale.forLanguageTag("ru")).format(Date()) }
+    val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) { hasImage = true; imageUri = uri.toString() }
+    }
+    LaunchedEffect(title, body, selectedCollections, selectedLinks, hasImage, imageUri) {
+        if (title.isNotBlank() || body.isNotBlank() || initialNote != null) onSave(NotePreview(
+            selectedCollections.firstOrNull() ?: "Личное",
+            title.ifBlank { "Без названия" },
+            body,
+            initialNote?.date ?: "сегодня",
+            hasImage,
+            initialNote?.daysAgo ?: 0,
+            selectedLinks,
+            imageUri,
+            selectedCollections.ifEmpty { setOf("Личное") }
+        ))
+    }
 
     Box(modifier = Modifier.fillMaxSize().background(Paper)) {
         BackgroundArt()
@@ -410,7 +458,7 @@ private fun NoteEditorScreen(
             Row(
                 modifier = Modifier.fillMaxWidth()
                     .padding(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding())
-                    .height(56.dp).padding(horizontal = 16.dp),
+                    .height(64.dp).padding(horizontal = 20.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
@@ -422,13 +470,13 @@ private fun NoteEditorScreen(
                     Text("  Заметки", color = Color(0xFFB96859), fontSize = 14.sp)
                 }
                 Spacer(Modifier.weight(1f))
-                Text(
-                    "Сохранить",
-                    modifier = Modifier.clip(RoundedCornerShape(10.dp))
-                        .clickable { if (title.isNotBlank() || body.isNotBlank()) onSave(title.ifBlank { "Без названия" }, body) }
-                        .padding(horizontal = 10.dp, vertical = 9.dp),
-                    color = Color(0xFFB96859), fontSize = 14.sp, fontWeight = FontWeight.Medium
-                )
+                listOf(Icons.Filled.AutoAwesome, Icons.Filled.Edit, Icons.Filled.MoreHoriz).forEach { icon ->
+                    Box(
+                        modifier = Modifier.padding(start = 8.dp).size(42.dp).clip(CircleShape)
+                            .background(Color(0xFFFFFBF7)).border(1.dp, CardBorder, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) { Icon(icon, contentDescription = null, tint = MutedInk, modifier = Modifier.size(21.dp)) }
+                }
             }
 
             Column(
@@ -440,11 +488,11 @@ private fun NoteEditorScreen(
                         value = title,
                         onValueChange = { title = it },
                         textStyle = MaterialTheme.typography.headlineSmall.copy(
-                            color = Ink, fontFamily = FontFamily.Serif, fontSize = 23.sp, lineHeight = 30.sp
+                            color = Ink, fontFamily = FontFamily.Serif, fontSize = 28.sp, lineHeight = 33.sp
                         ),
                         decorationBox = { field ->
                             Box {
-                                if (title.isEmpty()) Text("Название заметки...", color = Color(0xFF806C60), fontSize = 22.sp, lineHeight = 29.sp, fontFamily = FontFamily.Serif)
+                                if (title.isEmpty()) Text("Название заметки...", color = Color(0xFF806C60), fontSize = 28.sp, lineHeight = 33.sp, fontFamily = FontFamily.Serif)
                                 field()
                             }
                         },
@@ -462,10 +510,10 @@ private fun NoteEditorScreen(
                         BasicTextField(
                             value = body,
                             onValueChange = { body = it },
-                            textStyle = MaterialTheme.typography.bodyLarge.copy(color = Color(0xFF514740), fontSize = 15.sp, lineHeight = 23.sp),
+                            textStyle = MaterialTheme.typography.bodyLarge.copy(color = Ink, fontSize = 18.sp, lineHeight = 27.sp, fontFamily = FontFamily.Serif),
                             decorationBox = { field ->
                                 Box {
-                                    if (body.isEmpty()) Text("Текст заметки...", color = Color(0xFF806C60), fontSize = 14.sp)
+                                    if (body.isEmpty()) Text("Текст заметки...", color = Color(0xFF806C60), fontSize = 18.sp, lineHeight = 27.sp, fontFamily = FontFamily.Serif)
                                     field()
                                 }
                             },
@@ -474,7 +522,7 @@ private fun NoteEditorScreen(
                     }
                     Spacer(Modifier.height(12.dp))
                     Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
-                        EditorPhotoButton { dialog = "Фото" }
+                        EditorPhotoButton { photoPicker.launch("image/*") }
                     }
                 }
 
@@ -502,7 +550,22 @@ private fun NoteEditorScreen(
                 Spacer(Modifier.height(8.dp))
                 if (selectedLinks.isEmpty()) {
                     Text("Пока нет связанных заметок", modifier = Modifier.fillMaxWidth(), color = Color(0xFFA48F80), fontSize = 12.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                } else EditorChips(selectedLinks.toList()) { value -> selectedLinks -= value }
+                } else {
+                    availableNotes.filter { it.title in selectedLinks }.chunked(2).forEach { pair ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            pair.forEach { related ->
+                                RelatedNoteCard(
+                                    note = related,
+                                    onClick = { selectedLinks -= related.title },
+                                    canRemove = true,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            if (pair.size == 1) Spacer(Modifier.weight(1f))
+                        }
+                        Spacer(Modifier.height(8.dp))
+                    }
+                }
                 Spacer(Modifier.height(10.dp))
             }
 
@@ -896,7 +959,7 @@ private fun SelectionMark(selected: Boolean) {
 }
 
 @Composable
-private fun NoteCard(note: NotePreview) {
+private fun NoteCard(note: NotePreview, onClick: () -> Unit) {
     val shape = RoundedCornerShape(29.dp)
     Column(
         modifier = Modifier
@@ -909,6 +972,7 @@ private fun NoteCard(note: NotePreview) {
             .clip(shape)
             .background(Color(0xFFFFFAF5).copy(alpha = 0.96f))
             .border(1.dp, CardBorder, shape)
+            .clickable(onClick = onClick)
             .padding(horizontal = 20.dp, vertical = 20.dp)
     ) {
         Text(
@@ -948,6 +1012,205 @@ private fun NoteCard(note: NotePreview) {
 }
 
 @Composable
+private fun NoteViewScreen(
+    note: NotePreview,
+    relatedNotes: List<NotePreview>,
+    collections: List<String>,
+    availableNotes: List<NotePreview>,
+    onBack: () -> Unit,
+    onOpenNote: (NotePreview) -> Unit,
+    onSave: (String, String, NotePreview) -> Unit
+) {
+    var isEditing by remember(note.title) { mutableStateOf(false) }
+    var title by remember(note.title) { mutableStateOf(note.title) }
+    var body by remember(note.title) { mutableStateOf(note.excerpt) }
+    var selectedCollections by remember(note.title) { mutableStateOf(note.collectionNames) }
+    var selectedLinks by remember(note.title) { mutableStateOf(note.relatedTitles) }
+    var hasImage by remember(note.title) { mutableStateOf(note.hasImage) }
+    var imageUri by remember(note.title) { mutableStateOf(note.imageUri) }
+    var dialog by remember { mutableStateOf<String?>(null) }
+    var lastSavedTitle by remember(note.title) { mutableStateOf(note.title) }
+    var hasEdited by remember(note.title) { mutableStateOf(false) }
+    val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) { hasImage = true; imageUri = uri.toString() }
+    }
+    LaunchedEffect(isEditing, title, body, selectedCollections, selectedLinks, hasImage, imageUri) {
+        if (isEditing) {
+            val edited = NotePreview(
+                selectedCollections.firstOrNull() ?: "Личное", title.ifBlank { "Без названия" }, body,
+                note.date, hasImage, note.daysAgo, selectedLinks, imageUri,
+                selectedCollections.ifEmpty { setOf("Личное") }
+            )
+            val previousTitle = lastSavedTitle
+            lastSavedTitle = edited.title
+            onSave(note.title, previousTitle, edited)
+        }
+    }
+    val date = remember(note) {
+        val daysAgo = note.daysAgo
+        when (daysAgo) {
+            0 -> "Сегодня"
+            1 -> "Вчера"
+            else -> "$daysAgo дней назад"
+        }
+    }
+    Box(modifier = Modifier.fillMaxSize().background(Paper)) {
+        BackgroundArt()
+        Column(modifier = Modifier.fillMaxSize()) {
+            Row(
+                modifier = Modifier.fillMaxWidth()
+                    .padding(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding())
+                    .height(64.dp).padding(horizontal = 20.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    modifier = Modifier.clip(RoundedCornerShape(20.dp)).clickable(onClick = onBack)
+                        .padding(end = 12.dp, top = 10.dp, bottom = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconMark(IconKind.ChevronBack, Color(0xFFB96859), Modifier.size(19.dp))
+                    Text("  Заметки", color = Color(0xFFB96859), fontSize = 14.sp)
+                }
+                Spacer(Modifier.weight(1f))
+                listOf(Icons.Filled.AutoAwesome, if (isEditing) Icons.AutoMirrored.Filled.MenuBook else Icons.Filled.Edit, Icons.Filled.MoreHoriz).forEachIndexed { index, icon ->
+                    Box(
+                        modifier = Modifier.padding(start = 8.dp).size(42.dp).clip(CircleShape)
+                            .background(Color(0xFFFFFBF7)).border(1.dp, CardBorder, CircleShape)
+                            .clickable { if (index == 1) { isEditing = !isEditing; hasEdited = true } },
+                        contentAlignment = Alignment.Center
+                    ) { Icon(icon, contentDescription = null, tint = MutedInk, modifier = Modifier.size(21.dp)) }
+                }
+            }
+            Column(
+                modifier = Modifier.weight(1f).verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp).padding(top = 20.dp, bottom = 24.dp)
+            ) {
+                BasicTextField(
+                    value = title,
+                    onValueChange = { if (isEditing) title = it },
+                    readOnly = !isEditing,
+                    textStyle = MaterialTheme.typography.headlineSmall.copy(color = Ink, fontSize = 28.sp, lineHeight = 33.sp, fontFamily = FontFamily.Serif),
+                    decorationBox = { inner -> Box { if (isEditing && title.isEmpty()) Text("Название заметки...", color = Color(0xFF806C60), fontSize = 28.sp, lineHeight = 33.sp, fontFamily = FontFamily.Serif); inner() } },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(12.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(date, color = MutedInk, fontSize = 14.sp)
+                    if (isEditing && body.isNotEmpty()) Text("   ${body.length} символов", color = Color(0xFF75645A), fontSize = 11.sp)
+                }
+                Spacer(Modifier.height(24.dp))
+                BasicTextField(
+                    value = body,
+                    onValueChange = { if (isEditing) body = it },
+                    readOnly = !isEditing,
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = Ink, fontSize = 18.sp, lineHeight = 27.sp, fontFamily = FontFamily.Serif),
+                    decorationBox = { inner -> Box { if (body.isEmpty()) Text(if (isEditing) "Текст заметки..." else "В этой заметке пока нет текста.", color = if (isEditing) Color(0xFF806C60) else Ink, fontSize = 18.sp, lineHeight = 27.sp, fontFamily = FontFamily.Serif); inner() } },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (isEditing) {
+                    Spacer(Modifier.height(12.dp))
+                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) { EditorPhotoButton { photoPicker.launch("image/*") } }
+                }
+                if (hasImage) {
+                    Spacer(Modifier.height(24.dp))
+                    val context = LocalContext.current
+                    val bitmap = remember(imageUri) {
+                        imageUri?.let { uri ->
+                            runCatching { context.contentResolver.openInputStream(Uri.parse(uri))?.use { BitmapFactory.decodeStream(it)?.asImageBitmap() } }.getOrNull()
+                        }
+                    }
+                    Box(
+                        modifier = Modifier.fillMaxWidth().height(190.dp).clip(RoundedCornerShape(20.dp))
+                            .background(Color(0xFFE7D7C6)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (bitmap != null) {
+                            Image(bitmap, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                        } else IconMark(IconKind.Photo, Color(0xFF9C8474), Modifier.size(42.dp))
+                    }
+                }
+                Spacer(Modifier.height(30.dp))
+                if (isEditing) EditorSectionHeader("В коллекциях", "+ Добавить") { dialog = "collections" }
+                else Text("В коллекциях", color = Ink, fontSize = 24.sp, fontFamily = FontFamily.Serif)
+                Spacer(Modifier.height(10.dp))
+                if (isEditing) {
+                    if (selectedCollections.isNotEmpty()) EditorChips(selectedCollections.toList()) { selectedCollections -= it }
+                    else Text("Пока нет выбранных коллекций", modifier = Modifier.fillMaxWidth(), color = Color(0xFFA48F80), fontSize = 12.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                } else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    selectedCollections.forEach { CollectionPill(it) }
+                }
+                if (isEditing || relatedNotes.isNotEmpty()) {
+                    Spacer(Modifier.height(30.dp))
+                    if (isEditing) EditorSectionHeader("Связанные заметки", "+ Добавить") { dialog = "links" }
+                    else Text("Связанные заметки", color = Ink, fontSize = 24.sp, fontFamily = FontFamily.Serif)
+                    Spacer(Modifier.height(10.dp))
+                    val shownRelated = if (isEditing || hasEdited) availableNotes.filter { it.title in selectedLinks } else relatedNotes
+                    if (shownRelated.isNotEmpty()) shownRelated.chunked(2).forEach { pair ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            pair.forEach { related ->
+                                RelatedNoteCard(related, { onOpenNote(related) }, modifier = Modifier.weight(1f))
+                            }
+                            if (pair.size == 1) Spacer(Modifier.weight(1f))
+                        }
+                        Spacer(Modifier.height(8.dp))
+                    } else if (isEditing) Text("Пока нет связанных заметок", modifier = Modifier.fillMaxWidth(), color = Color(0xFFA48F80), fontSize = 12.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                }
+            }
+        }
+        if (dialog != null) {
+            val isCollectionDialog = dialog == "collections"
+            val choices = if (isCollectionDialog) collections else availableNotes.map { it.title }
+            val selected = if (isCollectionDialog) selectedCollections else selectedLinks
+            ChoiceDialog(if (isCollectionDialog) "Коллекции" else "Связанные заметки", choices, selected,
+                { values -> if (isCollectionDialog) selectedCollections = values else selectedLinks = values }, { dialog = null })
+        }
+    }
+}
+
+@Composable
+private fun RelatedNoteCard(
+    note: NotePreview,
+    onClick: () -> Unit,
+    canRemove: Boolean = false,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier.heightIn(min = 112.dp)
+            .clip(RoundedCornerShape(16.dp)).background(Color(0xFFFFFAF5))
+            .border(1.dp, CardBorder, RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick).padding(14.dp)
+    ) {
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(10.dp).clip(CircleShape).background(Color(0xFFB6A8C5)))
+            if (canRemove) {
+                Spacer(Modifier.weight(1f))
+                Text("×", color = MutedInk, fontSize = 19.sp, lineHeight = 20.sp)
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Text(
+            note.title,
+            color = Ink,
+            fontSize = 15.sp,
+            lineHeight = 19.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 3,
+            overflow = TextOverflow.Ellipsis
+        )
+        Spacer(Modifier.height(7.dp))
+        Text(note.collection, color = MutedInk, fontSize = 12.sp)
+    }
+}
+
+@Composable
+private fun CollectionPill(label: String) {
+    Box(
+        modifier = Modifier.clip(RoundedCornerShape(24.dp)).background(Color(0xFFFFF8F1))
+            .border(1.dp, CardBorder, RoundedCornerShape(24.dp)).padding(horizontal = 14.dp, vertical = 8.dp)
+    ) { Text(label, color = MutedInk, fontSize = 14.sp, fontFamily = FontFamily.Serif) }
+}
+
+@Composable
 private fun BottomBar(selected: String, onSelect: (String) -> Unit, modifier: Modifier = Modifier) {
     val tabs = listOf(
         Triple("Заметки", IconKind.Home, "Заметки"),
@@ -982,7 +1245,7 @@ private fun BottomBar(selected: String, onSelect: (String) -> Unit, modifier: Mo
     }
 }
 
-private enum class IconKind { Search, Filter, Sort, Back, ChevronBack, Calendar, Home, Collection, Spark, Sun, EmptyNote, Photo }
+private enum class IconKind { Search, Filter, Sort, Back, ChevronBack, Calendar, Home, Collection, Spark, Sun, EmptyNote, Photo, Edit, More }
 
 @Composable
 private fun IconMark(kind: IconKind, tint: Color, modifier: Modifier = Modifier) {
@@ -1077,6 +1340,18 @@ private fun IconMark(kind: IconKind, tint: Color, modifier: Modifier = Modifier)
                 line(.41f, .5f, .55f, .64f)
                 line(.55f, .64f, .65f, .54f)
                 line(.65f, .54f, .81f, .72f)
+            }
+            IconKind.Edit -> {
+                line(.24f, .72f, .68f, .28f)
+                line(.68f, .28f, .78f, .38f)
+                line(.24f, .72f, .2f, .84f)
+                line(.2f, .84f, .32f, .8f)
+                line(.62f, .34f, .72f, .44f)
+            }
+            IconKind.More -> {
+                drawCircle(tint, s * .075f, Offset(s * .2f, s * .5f))
+                drawCircle(tint, s * .075f, Offset(s * .5f, s * .5f))
+                drawCircle(tint, s * .075f, Offset(s * .8f, s * .5f))
             }
         }
     }
