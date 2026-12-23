@@ -58,7 +58,10 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.Icon
 import androidx.compose.foundation.Image
 import androidx.compose.ui.graphics.asImageBitmap
@@ -103,6 +106,8 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -118,15 +123,35 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.CancellationException
 
-private val Paper get() = NodaThemeState.resolve(Color(0xFFF4E9DD))
-private val Ink get() = NodaThemeState.resolve(Color(0xFF332F2E))
-private val MutedInk get() = NodaThemeState.resolve(Color(0xFF82736A))
-private val Accent get() = NodaThemeState.resolve(Color(0xFFE95B52))
-private val SoftTerracotta get() = NodaThemeState.resolve(Color(0xFFC98778))
-private val CardBorder get() = NodaThemeState.resolve(Color(0xFFE2D3C5))
+private val Paper get() = if (NodaThemeState.darkMode) Color(0xFF1B1816) else Color(0xFFF4E9DD)
+private val Ink get() = if (NodaThemeState.darkMode) Color(0xFFF0E6DD) else Color(0xFF332F2E)
+private val MutedInk get() = if (NodaThemeState.darkMode) Color(0xFFB5A69A) else Color(0xFF82736A)
+private val Accent get() = NodaThemeState.accentColor()
+private val SoftTerracotta get() = NodaThemeState.softAccentColor()
+private val AccentStrong get() = NodaThemeState.strongAccentColor()
+private val CardBorder get() = if (NodaThemeState.darkMode) Color(0xFF4D443D) else Color(0xFFE2D3C5)
 
 private object NodaThemeState {
     var darkMode by mutableStateOf(false)
+    var accentChoice by mutableStateOf("Терракотовый")
+
+    fun accentColor(): Color = when (accentChoice) {
+        "Оливковый" -> Color(0xFF6B8E5B)
+        "Синий" -> Color(0xFF4A78A8)
+        else -> Color(0xFFE95B52)
+    }
+
+    fun softAccentColor(): Color = when (accentChoice) {
+        "Оливковый" -> Color(0xFF7D9A6D)
+        "Синий" -> Color(0xFF6C92B8)
+        else -> Color(0xFFC98778)
+    }
+
+    fun strongAccentColor(): Color = when (accentChoice) {
+        "Оливковый" -> if (darkMode) Color(0xFF93B381) else Color(0xFF5D7A4E)
+        "Синий" -> if (darkMode) Color(0xFF84AAD1) else Color(0xFF4C7299)
+        else -> if (darkMode) Color(0xFFD68272) else Color(0xFFB96859)
+    }
 
     fun resolve(color: Color): Color {
         if (!darkMode) return color
@@ -144,11 +169,12 @@ private object NodaThemeState {
             }
         } else {
             when {
-                luminance > 0.86f -> Color(0xFF292623)
-                luminance > 0.7f -> Color(0xFF332E2A)
-                luminance > 0.48f -> Color(0xFF403A35)
-                luminance > 0.2f -> Color(0xFFB4A69B)
-                else -> Color(0xFFE9DED5)
+                luminance > 0.955f -> Color(0xFF2B2623)
+                luminance > 0.86f -> Color(0xFF1E1B18)
+                luminance > 0.72f -> Color(0xFF3E3731)
+                luminance > 0.45f -> Color(0xFF9E8F84)
+                luminance > 0.2f -> Color(0xFFB8A99D)
+                else -> Color(0xFFF0E6DD)
             }
         }
         return resolved.copy(alpha = color.alpha)
@@ -173,6 +199,11 @@ private const val PREF_SEARCH_DEMO_SEEDED = "search_demo_seeded_v1"
 private const val PREF_CREATED_COLLECTIONS = "created_collections"
 private const val PREF_REPLACED_PREVIEWS = "replaced_preview_titles"
 private const val PREF_DELETED_COLLECTIONS = "deleted_collection_names"
+private const val PREF_NOTES_COLUMNS = "notes_columns"
+private const val PREF_THEME_CHOICE = "theme_choice"
+private const val PREF_TEXT_SCALE = "text_scale"
+private const val PREF_ACCENT_CHOICE = "accent_choice"
+private const val PREF_PROFILE_NAME = "profile_name"
 
 private fun NotePreview.toJson(): JSONObject = JSONObject().apply {
     put("collection", collection)
@@ -388,17 +419,18 @@ fun NotesScreen() {
     var noteSortExpanded by remember { mutableStateOf(false) }
     var settingsPage by remember { mutableStateOf<String?>(null) }
     var aiSearchEnabled by remember { mutableStateOf(localPrefs.getBoolean("ai_search_enabled", true)) }
-    var aiRelatedEnabled by remember { mutableStateOf(true) }
-    var aiCollectionsEnabled by remember { mutableStateOf(true) }
-    var notesColumns by remember { mutableStateOf(1) }
-    var themeChoice by remember { mutableStateOf("Светлая") }
+    var notesColumns by remember { mutableStateOf(localPrefs.getInt(PREF_NOTES_COLUMNS, 1).coerceIn(1, 3)) }
+    var themeChoice by remember { mutableStateOf(localPrefs.getString(PREF_THEME_CHOICE, "Светлая") ?: "Светлая") }
     val openAccountSettings = { selectedTab = "Настройки"; settingsPage = "Аккаунт" }
-    var textScale by remember { mutableStateOf(1f) }
-    var accentChoice by remember { mutableStateOf("Терракотовый") }
+    var textScale by remember { mutableStateOf(localPrefs.getFloat(PREF_TEXT_SCALE, 1f).coerceIn(0.85f, 1.25f)) }
+    var accentChoice by remember { mutableStateOf(localPrefs.getString(PREF_ACCENT_CHOICE, "Терракотовый") ?: "Терракотовый") }
+    var profileName by remember { mutableStateOf(localPrefs.getString(PREF_PROFILE_NAME, "") ?: "") }
+    val profileInitial = profileName.trim().firstOrNull()?.uppercase() ?: "И"
     val configuration = LocalConfiguration.current
     val isDarkMode = themeChoice == "Тёмная" ||
         (themeChoice == "Системная" && (configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES)
     NodaThemeState.darkMode = isDarkMode
+    NodaThemeState.accentChoice = accentChoice
     LaunchedEffect(isDarkMode) {
         (context as? ComponentActivity)?.enableEdgeToEdge(
             statusBarStyle = if (isDarkMode) {
@@ -412,8 +444,6 @@ fun NotesScreen() {
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         )
     }
-    var noteRemindersEnabled by remember { mutableStateOf(true) }
-    var aiNotificationsEnabled by remember { mutableStateOf(false) }
     var showClearDataDialog by remember { mutableStateOf(false) }
     var dataMessage by remember { mutableStateOf<String?>(null) }
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
@@ -534,6 +564,13 @@ fun NotesScreen() {
         }
     }
 
+    val baseDensity = LocalDensity.current
+    CompositionLocalProvider(
+        LocalDensity provides Density(
+            density = baseDensity.density,
+            fontScale = baseDensity.fontScale * textScale
+        )
+    ) {
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
@@ -577,6 +614,7 @@ fun NotesScreen() {
                     notes = allNotes,
                     extraCollections = createdCollections.toList(),
                     deletedNames = deletedCollectionNames.toSet(),
+                    profileInitial = profileInitial,
                     onOpenCollection = { openedCollection = it },
                     onAvatarClick = openAccountSettings,
                     modifier = Modifier.fillMaxSize()
@@ -593,6 +631,7 @@ fun NotesScreen() {
                     )
                 } else {
                     AiHomeScreen(
+                        profileInitial = profileInitial,
                         onNewChat = { activeAiChat = null; aiChatSession++; showAiChat = true },
                         onOpenChat = { activeAiChat = it; showAiChat = true },
                         onAvatarClick = openAccountSettings,
@@ -604,27 +643,36 @@ fun NotesScreen() {
                     page = settingsPage,
                     onOpenPage = { settingsPage = it },
                     onBack = { settingsPage = null },
+                    profileName = profileName,
+                    onProfileNameChange = {
+                        profileName = it
+                        localPrefs.edit().putString(PREF_PROFILE_NAME, it).apply()
+                    },
                     aiSearchEnabled = aiSearchEnabled,
                     onAiSearchChange = {
                         aiSearchEnabled = it
                         localPrefs.edit().putBoolean("ai_search_enabled", it).apply()
                     },
-                    aiRelatedEnabled = aiRelatedEnabled,
-                    onAiRelatedChange = { aiRelatedEnabled = it },
-                    aiCollectionsEnabled = aiCollectionsEnabled,
-                    onAiCollectionsChange = { aiCollectionsEnabled = it },
                     notesColumns = notesColumns,
-                    onNotesColumnsChange = { notesColumns = it },
+                    onNotesColumnsChange = {
+                        notesColumns = it
+                        localPrefs.edit().putInt(PREF_NOTES_COLUMNS, it).apply()
+                    },
                     themeChoice = themeChoice,
-                    onThemeChange = { themeChoice = it },
+                    onThemeChange = {
+                        themeChoice = it
+                        localPrefs.edit().putString(PREF_THEME_CHOICE, it).apply()
+                    },
                     textScale = textScale,
-                    onTextScaleChange = { textScale = it },
+                    onTextScaleChange = {
+                        textScale = it
+                        localPrefs.edit().putFloat(PREF_TEXT_SCALE, it).apply()
+                    },
                     accentChoice = accentChoice,
-                    onAccentChange = { accentChoice = it },
-                    noteRemindersEnabled = noteRemindersEnabled,
-                    onNoteRemindersChange = { noteRemindersEnabled = it },
-                    aiNotificationsEnabled = aiNotificationsEnabled,
-                    onAiNotificationsChange = { aiNotificationsEnabled = it },
+                    onAccentChange = {
+                        accentChoice = it
+                        localPrefs.edit().putString(PREF_ACCENT_CHOICE, it).apply()
+                    },
                     dataMessage = dataMessage,
                     onImport = { importLauncher.launch(arrayOf("text/markdown", "text/plain", "text/x-markdown")) },
                     onExport = { format ->
@@ -643,7 +691,7 @@ fun NotesScreen() {
                         .padding(horizontal = horizontal)
                 ) {
                     Spacer(Modifier.height(20.dp))
-                    MainScreenHeader("ЗАМЕТКИ", onAvatarClick = openAccountSettings)
+                    MainScreenHeader("ЗАМЕТКИ", profileInitial = profileInitial, onAvatarClick = openAccountSettings)
                     Spacer(Modifier.height(20.dp))
                     SearchField(
                         query = query,
@@ -891,6 +939,7 @@ fun NotesScreen() {
                 })
         }
     }
+    }
 }
 
 @Composable
@@ -952,7 +1001,7 @@ private fun NoteEditorScreen(
                 Text(
                     "СОХРАНИТЬ",
                     modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable(onClick = onBack).padding(horizontal = 8.dp, vertical = 10.dp),
-                    color = NodaThemeState.resolve(Color(0xFFB96859)),
+                    color = AccentStrong,
                     fontSize = 11.sp,
                     letterSpacing = 1.2.sp,
                     fontWeight = FontWeight.Medium
@@ -1090,7 +1139,7 @@ private fun EditorSectionHeader(title: String, action: String, onClick: () -> Un
             action,
             modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable(onClick = onClick)
                 .padding(horizontal = 8.dp, vertical = 7.dp),
-            color = NodaThemeState.resolve(Color(0xFFBD5149)), fontSize = 14.sp, fontWeight = FontWeight.Medium
+            color = AccentStrong, fontSize = 14.sp, fontWeight = FontWeight.Medium
         )
     }
 }
@@ -1509,14 +1558,16 @@ private fun SelectionMark(selected: Boolean) {
 
 @Composable
 private fun NoteCard(note: NotePreview, columns: Int = 1, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(29.dp)
-    val cardPadding = when (columns) { 2 -> 14.dp; 3 -> 10.dp; else -> 20.dp }
-    val titleSize = when (columns) { 2 -> 19.sp; 3 -> 15.sp; else -> 24.sp }
-    val titleLine = when (columns) { 2 -> 23.sp; 3 -> 18.sp; else -> 29.sp }
+    val shape = RoundedCornerShape(when (columns) { 3 -> 20.dp; 2 -> 24.dp; else -> 29.dp })
+    val cardPadding = when (columns) { 2 -> 14.dp; 3 -> 11.dp; else -> 20.dp }
+    val titleSize = when (columns) { 2 -> 18.sp; 3 -> 14.sp; else -> 24.sp }
+    val titleLine = when (columns) { 2 -> 22.sp; 3 -> 18.sp; else -> 29.sp }
     val metadataSize = if (columns == 3) 10.sp else if (columns == 2) 11.sp else 13.sp
+    val gridHeight = when (columns) { 2 -> 186.dp; 3 -> 148.dp; else -> null }
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .then(if (gridHeight != null) Modifier.height(gridHeight) else Modifier)
             .shadow(
                 elevation = 2.dp,
                 shape = shape,
@@ -1543,7 +1594,7 @@ private fun NoteCard(note: NotePreview, columns: Int = 1, onClick: () -> Unit) {
             fontSize = titleSize,
             lineHeight = titleLine,
             fontFamily = FontFamily.Serif,
-            maxLines = if (columns == 3) 4 else 3,
+            maxLines = if (columns == 3) 3 else if (columns == 2) 2 else 3,
             overflow = TextOverflow.Ellipsis
         )
         if (columns != 3) {
@@ -1557,14 +1608,18 @@ private fun NoteCard(note: NotePreview, columns: Int = 1, onClick: () -> Unit) {
                 overflow = TextOverflow.Ellipsis
             )
         }
-        Spacer(Modifier.height(if (columns == 3) 6.dp else 10.dp))
+        if (gridHeight != null) {
+            Spacer(Modifier.weight(1f))
+        } else {
+            Spacer(Modifier.height(10.dp))
+        }
         Text(
             text = note.date,
             modifier = Modifier.align(Alignment.End),
             color = NodaThemeState.resolve(Color(0xFFA38A7B)),
             fontSize = if (columns == 3) 9.sp else if (columns == 2) 10.sp else 12.sp,
             fontFamily = FontFamily.Serif,
-            maxLines = if (columns == 3) 2 else 1,
+            maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
     }
@@ -1826,7 +1881,7 @@ private fun RelatedNoteCard(
     modifier: Modifier = Modifier
 ) {
     Column(
-        modifier = modifier.heightIn(min = 112.dp)
+        modifier = modifier.height(118.dp)
             .clip(RoundedCornerShape(16.dp)).background(NodaThemeState.resolve(Color(0xFFFFFAF5)))
             .border(1.dp, CardBorder, RoundedCornerShape(16.dp))
             .clickable(onClick = onClick).padding(14.dp)
@@ -1849,9 +1904,8 @@ private fun RelatedNoteCard(
                 ) { Text("×", color = MutedInk, fontSize = 19.sp, lineHeight = 20.sp) }
             }
         }
-        Spacer(Modifier.height(7.dp))
-        Spacer(Modifier.height(7.dp))
-        Text(note.collection, color = MutedInk, fontSize = 12.sp)
+        Spacer(Modifier.weight(1f))
+        Text(note.collection, color = MutedInk, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -1915,7 +1969,7 @@ private fun CollectionEditorScreen(
                     Text("  Коллекции", color = SoftTerracotta, fontSize = 14.sp)
                 }
                 Spacer(Modifier.weight(1f))
-                Text("СОХРАНИТЬ", Modifier.clickable { onSave(title.trim(), description.trim(), selectedColor, patternSeed, selectedNoteTitles) }.padding(8.dp), color = NodaThemeState.resolve(Color(0xFFB96859)), fontSize = 11.sp, letterSpacing = 1.2.sp, fontWeight = FontWeight.Medium)
+                Text("СОХРАНИТЬ", Modifier.clickable { onSave(title.trim(), description.trim(), selectedColor, patternSeed, selectedNoteTitles) }.padding(8.dp), color = AccentStrong, fontSize = 11.sp, letterSpacing = 1.2.sp, fontWeight = FontWeight.Medium)
             }
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 18.dp)) {
                 Column(Modifier.fillMaxWidth().padding(top = 12.dp)) {
@@ -1942,7 +1996,7 @@ private fun CollectionEditorScreen(
                     collectionPalette.forEach { color ->
                         val displayColor = resolveCollectionColor(color)
                         Box(Modifier.size(39.dp).clip(CircleShape).background(displayColor)
-                            .border(if (color == selectedColor) 2.dp else 1.dp, if (color == selectedColor) NodaThemeState.resolve(Color(0xFFB96859)) else CardBorder, CircleShape)
+                            .border(if (color == selectedColor) 2.dp else 1.dp, if (color == selectedColor) AccentStrong else CardBorder, CircleShape)
                             .clickable { selectedColor = color }, contentAlignment = Alignment.Center) {
                             if (color == selectedColor) Canvas(Modifier.size(13.dp)) {
                                 drawLine(Ink, Offset(size.width * .15f, size.height * .52f), Offset(size.width * .42f, size.height * .78f), 1.7.dp.toPx(), StrokeCap.Round)
@@ -1965,8 +2019,8 @@ private fun CollectionEditorScreen(
                             .border(1.dp, CardBorder, RoundedCornerShape(18.dp)).padding(horizontal = 11.dp, vertical = 7.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Filled.Refresh, contentDescription = null, tint = NodaThemeState.resolve(Color(0xFFB96859)), modifier = Modifier.size(14.dp))
-                        Text("  Другой узор", color = NodaThemeState.resolve(Color(0xFF9B6255)), fontSize = 11.sp)
+                        Icon(Icons.Filled.Refresh, contentDescription = null, tint = AccentStrong, modifier = Modifier.size(14.dp))
+                        Text("  Другой узор", color = AccentStrong, fontSize = 11.sp)
                     }
                 }
                 Spacer(Modifier.height(9.dp))
@@ -2049,8 +2103,8 @@ private fun HsvColorPickerDialog(initial: Color, onDismiss: () -> Unit, onSelect
 
 @Composable
 private fun nodaSliderColors() = androidx.compose.material3.SliderDefaults.colors(
-    thumbColor = NodaThemeState.resolve(Color(0xFFB96859)),
-    activeTrackColor = NodaThemeState.resolve(Color(0xFFB96859)),
+    thumbColor = AccentStrong,
+    activeTrackColor = AccentStrong,
     inactiveTrackColor = NodaThemeState.resolve(Color(0xFFE7D8CC)),
     activeTickColor = NodaThemeState.resolve(Color(0xFFFFF8F1)),
     inactiveTickColor = NodaThemeState.resolve(Color(0xFFBFAE9F))
@@ -2061,6 +2115,7 @@ private fun CollectionsScreen(
     notes: List<NotePreview>,
     extraCollections: List<CreatedCollection> = emptyList(),
     deletedNames: Set<String> = emptySet(),
+    profileInitial: String = "И",
     onOpenCollection: (CreatedCollection) -> Unit,
     onAvatarClick: () -> Unit,
     modifier: Modifier = Modifier
@@ -2097,7 +2152,7 @@ private fun CollectionsScreen(
                 .padding(horizontal = 20.dp)
         ) {
             Spacer(Modifier.height(20.dp))
-            MainScreenHeader("КОЛЛЕКЦИИ", onAvatarClick = onAvatarClick)
+            MainScreenHeader("КОЛЛЕКЦИИ", profileInitial = profileInitial, onAvatarClick = onAvatarClick)
             Spacer(Modifier.height(20.dp))
             Box {
                 Row(
@@ -2482,7 +2537,13 @@ private val aiChatPreviews = listOf(
 )
 
 @Composable
-private fun AiHomeScreen(onNewChat: () -> Unit, onOpenChat: (AiChatPreview) -> Unit, onAvatarClick: () -> Unit, modifier: Modifier = Modifier) {
+private fun AiHomeScreen(
+    profileInitial: String = "И",
+    onNewChat: () -> Unit,
+    onOpenChat: (AiChatPreview) -> Unit,
+    onAvatarClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
     var query by remember { mutableStateOf("") }
     var showFilters by remember { mutableStateOf(false) }
     var selectedStartDate by remember { mutableStateOf<Long?>(null) }
@@ -2515,7 +2576,7 @@ private fun AiHomeScreen(onNewChat: () -> Unit, onOpenChat: (AiChatPreview) -> U
     ) {
         Column(Modifier.padding(horizontal = 20.dp)) {
             Spacer(Modifier.height(20.dp))
-            MainScreenHeader("AI", onAvatarClick = onAvatarClick)
+            MainScreenHeader("AI", profileInitial = profileInitial, onAvatarClick = onAvatarClick)
             Spacer(Modifier.height(20.dp))
             Text("История чатов", color = Ink, fontSize = 27.sp, fontFamily = FontFamily.Serif)
             Spacer(Modifier.height(14.dp))
@@ -2804,10 +2865,13 @@ private fun AiChatScreen(chat: AiChatPreview?, notes: List<NotePreview>, onBack:
         message = ""
         requestAnswer(conversation.toList())
     }
+    val chatScrollState = rememberScrollState()
+    LaunchedEffect(conversation.size, isSending) {
+        chatScrollState.animateScrollTo(chatScrollState.maxValue)
+    }
     Column(
         modifier = modifier
             .padding(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding())
-            .imePadding()
     ) {
         Row(
             modifier = Modifier.fillMaxWidth().height(60.dp).padding(horizontal = 20.dp),
@@ -2836,7 +2900,7 @@ private fun AiChatScreen(chat: AiChatPreview?, notes: List<NotePreview>, onBack:
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(chatScrollState)
                 .padding(horizontal = 20.dp, vertical = 18.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -2844,7 +2908,7 @@ private fun AiChatScreen(chat: AiChatPreview?, notes: List<NotePreview>, onBack:
                 Text("Чем могу помочь?", color = Ink, fontSize = 27.sp, lineHeight = 32.sp, fontFamily = FontFamily.Serif)
                 Text(
                     "Как работает AI?",
-                    color = NodaThemeState.resolve(Color(0xFFB96859)),
+                    color = AccentStrong,
                     fontSize = 14.sp,
                     modifier = Modifier.clickable { showHelp = true }.padding(vertical = 3.dp)
                 )
@@ -2927,8 +2991,8 @@ private fun AiChatScreen(chat: AiChatPreview?, notes: List<NotePreview>, onBack:
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
                 .padding(horizontal = 14.dp, vertical = 10.dp)
-                .padding(bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding())
                 .clip(RoundedCornerShape(24.dp))
                 .background(NodaThemeState.resolve(Color(0xFFFFFAF5)))
                 .border(1.dp, CardBorder, RoundedCornerShape(24.dp))
@@ -2953,15 +3017,23 @@ private fun AiChatScreen(chat: AiChatPreview?, notes: List<NotePreview>, onBack:
                     .clickable(enabled = !isSending) { submit(message) },
                 contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Filled.ArrowUpward, contentDescription = "Отправить", tint = NodaThemeState.resolve(Color(0xFFE8C9BF)), modifier = Modifier.size(20.dp))
+                Icon(Icons.Filled.ArrowUpward, contentDescription = "Отправить", tint = Color.White, modifier = Modifier.size(20.dp))
             }
         }
     }
     if (showHelp) {
         AlertDialog(
             onDismissRequest = { showHelp = false },
-            title = { Text("Справка по AI", color = Ink) },
-            text = { Text("Справка появится позже.", color = MutedInk) },
+            title = { Text("Как работает AI", color = Ink) },
+            text = {
+                Text(
+                    "AI использует ваши заметки как контекст для ответов в чате и поиска по смыслу.\n\n" +
+                        "Помощник не изменяет и не удаляет заметки без вашего действия. Для работы нужен интернет и настроенный ключ Cloud.ru.",
+                    color = MutedInk,
+                    fontSize = 14.sp,
+                    lineHeight = 20.sp
+                )
+            },
             confirmButton = { TextButton(onClick = { showHelp = false }) { Text("Понятно", color = Ink) } },
             containerColor = NodaThemeState.resolve(Color(0xFFFFFAF5))
         )
@@ -3121,7 +3193,7 @@ private fun AiChatCard(chat: AiChatPreview, onOpen: () -> Unit, onRename: () -> 
 }
 
 @Composable
-private fun MainScreenHeader(title: String, onAvatarClick: () -> Unit) {
+private fun MainScreenHeader(title: String, profileInitial: String = "И", onAvatarClick: () -> Unit) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -3144,7 +3216,7 @@ private fun MainScreenHeader(title: String, onAvatarClick: () -> Unit) {
                 .border(1.dp, NodaThemeState.resolve(Color(0xFFD8C5B4)), CircleShape),
             contentAlignment = Alignment.Center
         ) {
-            Text("И", color = NodaThemeState.resolve(Color(0xFF6D5142)), fontSize = 19.sp, fontFamily = FontFamily.Serif)
+            Text(profileInitial, color = NodaThemeState.resolve(Color(0xFF6D5142)), fontSize = 19.sp, fontFamily = FontFamily.Serif)
         }
     }
 }
@@ -3154,12 +3226,10 @@ private fun SettingsScreen(
     page: String?,
     onOpenPage: (String) -> Unit,
     onBack: () -> Unit,
+    profileName: String,
+    onProfileNameChange: (String) -> Unit,
     aiSearchEnabled: Boolean,
     onAiSearchChange: (Boolean) -> Unit,
-    aiRelatedEnabled: Boolean,
-    onAiRelatedChange: (Boolean) -> Unit,
-    aiCollectionsEnabled: Boolean,
-    onAiCollectionsChange: (Boolean) -> Unit,
     notesColumns: Int,
     onNotesColumnsChange: (Int) -> Unit,
     themeChoice: String,
@@ -3168,10 +3238,6 @@ private fun SettingsScreen(
     onTextScaleChange: (Float) -> Unit,
     accentChoice: String,
     onAccentChange: (String) -> Unit,
-    noteRemindersEnabled: Boolean,
-    onNoteRemindersChange: (Boolean) -> Unit,
-    aiNotificationsEnabled: Boolean,
-    onAiNotificationsChange: (Boolean) -> Unit,
     dataMessage: String?,
     onImport: () -> Unit,
     onExport: (String) -> Unit,
@@ -3180,6 +3246,8 @@ private fun SettingsScreen(
 ) {
     val horizontal = 20.dp
     var selectedExportFormat by remember { mutableStateOf("Markdown (.md)") }
+    val profileInitial = profileName.trim().firstOrNull()?.uppercase() ?: "И"
+    val displayProfileName = profileName.trim().ifBlank { "Локальный профиль" }
     Column(modifier = modifier.fillMaxSize()) {
         Column(
             modifier = Modifier.fillMaxWidth()
@@ -3210,10 +3278,9 @@ private fun SettingsScreen(
             verticalArrangement = Arrangement.spacedBy(11.dp)
         ) {
             if (page == null) {
-                SettingsAccountEntry { onOpenPage("Аккаунт") }
-                SettingsEntry("AI", "Чат и подсказки", IconKind.Spark) { onOpenPage("AI") }
-                SettingsEntry("Внешний вид", "Тема, текст и раскладка заметок", IconKind.Collection) { onOpenPage("Внешний вид") }
-                SettingsEntry("Уведомления", "Напоминания и уведомления AI", IconKind.Calendar) { onOpenPage("Уведомления") }
+                SettingsAccountEntry(profileInitial, displayProfileName) { onOpenPage("Аккаунт") }
+                SettingsEntry("AI", "Поиск по смыслу и подключение", IconKind.Spark) { onOpenPage("AI") }
+                SettingsEntry("Внешний вид", "Тема, текст, акцент и раскладка", IconKind.Collection) { onOpenPage("Внешний вид") }
                 SettingsEntry("Данные", "Импорт, экспорт и очистка", IconKind.Settings) { onOpenPage("Данные") }
                 SettingsEntry("О приложении", "Версия и информация о Noda", IconKind.AiChat) { onOpenPage("О приложении") }
             } else when (page) {
@@ -3230,30 +3297,66 @@ private fun SettingsScreen(
                                 .border(1.dp, NodaThemeState.resolve(Color(0xFFD8C5B4)), CircleShape),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text("И", color = NodaThemeState.resolve(Color(0xFF6D5142)), fontSize = 23.sp, fontFamily = FontFamily.Serif)
+                            Text(profileInitial, color = NodaThemeState.resolve(Color(0xFF6D5142)), fontSize = 23.sp, fontFamily = FontFamily.Serif)
                         }
                         Column(Modifier.padding(start = 14.dp)) {
-                            Text("Локальный профиль", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                            Text(displayProfileName, color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Medium)
                             Spacer(Modifier.height(4.dp))
                             Text("Данные хранятся на этом устройстве", color = MutedInk, fontSize = 13.sp)
                         }
                     }
+                    SettingsGroupTitle("Имя профиля")
+                    Box(
+                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
+                            .background(NodaThemeState.resolve(Color(0xFFFFFAF5)).copy(alpha = 0.9f))
+                            .border(1.dp, CardBorder, RoundedCornerShape(18.dp))
+                            .padding(horizontal = 16.dp, vertical = 15.dp)
+                    ) {
+                        if (profileName.isEmpty()) {
+                            Text("Введите имя...", color = MutedInk, fontSize = 15.sp)
+                        }
+                        BasicTextField(
+                            value = profileName,
+                            onValueChange = { if (it.length <= 40) onProfileNameChange(it) },
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.bodyLarge.copy(color = Ink, fontSize = 15.sp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                 }
                 "AI" -> {
-                    Text("Выберите, какие функции AI доступны в приложении.", color = MutedInk, fontSize = 14.sp, lineHeight = 20.sp)
+                    Text("Управление AI-функциями в приложении.", color = MutedInk, fontSize = 14.sp, lineHeight = 20.sp)
                     SettingsSwitchRow("Поиск с AI", "Искать заметки по смыслу", aiSearchEnabled, onAiSearchChange)
-                    SettingsSwitchRow("Связанные заметки", "Подсказки о похожих заметках", aiRelatedEnabled, onAiRelatedChange)
-                    SettingsSwitchRow("Рекомендации коллекций", "Подбор коллекции для заметок", aiCollectionsEnabled, onAiCollectionsChange)
+                    val apiConfigured = BuildConfig.CLOUD_RU_API_KEY.isNotBlank()
+                    SettingsInfoRow("Подключение", if (apiConfigured) "Cloud.ru подключён" else "Ключ не задан")
+                    SettingsInfoRow("Модель", "GigaChat")
                 }
                 "Внешний вид" -> {
                     SettingsGroupTitle("Тема")
                     SettingsChoiceRow(listOf("Светлая", "Системная", "Тёмная"), themeChoice, onThemeChange)
-                    SettingsGroupTitle("Размер текста")
-                    Text("${(textScale * 100).toInt()}%", color = MutedInk, fontSize = 14.sp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Размер текста", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text("${(textScale * 100).toInt()}%", color = MutedInk, fontSize = 14.sp)
+                            if (kotlin.math.abs(textScale - 1f) > 0.01f) {
+                                Text(
+                                    "Сбросить",
+                                    color = AccentStrong,
+                                    fontSize = 13.sp,
+                                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { onTextScaleChange(1f) }.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
                     Slider(
                         value = textScale,
                         onValueChange = onTextScaleChange,
                         valueRange = 0.85f..1.25f,
+                        steps = 7,
                         colors = SliderDefaults.colors(
                             thumbColor = SoftTerracotta,
                             activeTrackColor = SoftTerracotta,
@@ -3268,10 +3371,6 @@ private fun SettingsScreen(
                     Text("Количество карточек в строке", color = MutedInk, fontSize = 14.sp)
                     SettingsChoiceRow(listOf("1", "2", "3"), notesColumns.toString()) { onNotesColumnsChange(it.toInt()) }
                 }
-                "Уведомления" -> {
-                    SettingsSwitchRow("Напоминания о заметках", "Напоминать вернуться к заметкам", noteRemindersEnabled, onNoteRemindersChange)
-                    SettingsSwitchRow("Уведомления AI", "Показывать доступные подсказки AI", aiNotificationsEnabled, onAiNotificationsChange)
-                }
                 "Данные" -> {
                     Text("Данные Noda хранятся на этом устройстве.", color = MutedInk, fontSize = 14.sp, lineHeight = 20.sp)
                     SettingsActionRow("Импорт заметок", "Выбрать файлы .md или .txt") { onImport() }
@@ -3284,8 +3383,8 @@ private fun SettingsScreen(
                     dataMessage?.let { Text(it, color = MutedInk, fontSize = 13.sp, modifier = Modifier.padding(start = 4.dp, top = 2.dp)) }
                 }
                 "О приложении" -> {
-                    SettingsInfoRow("Noda", "Заметки с AI-подсказками")
-                    SettingsInfoRow("Версия", "Ранняя версия")
+                    SettingsInfoRow("Noda", "Заметки с AI-помощником")
+                    SettingsInfoRow("Версия", BuildConfig.VERSION_NAME)
                     SettingsInfoRow("Хранение", "Локально на устройстве")
                 }
             }
@@ -3294,7 +3393,7 @@ private fun SettingsScreen(
 }
 
 @Composable
-private fun SettingsAccountEntry(onClick: () -> Unit) {
+private fun SettingsAccountEntry(profileInitial: String, displayName: String, onClick: () -> Unit) {
     Row(
         modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp))
             .background(NodaThemeState.resolve(Color(0xFFFFFAF5)).copy(alpha = 0.9f))
@@ -3307,12 +3406,12 @@ private fun SettingsAccountEntry(onClick: () -> Unit) {
                 .border(1.dp, NodaThemeState.resolve(Color(0xFFD8C5B4)), CircleShape),
             contentAlignment = Alignment.Center
         ) {
-            Text("И", color = NodaThemeState.resolve(Color(0xFF6D5142)), fontSize = 19.sp, fontFamily = FontFamily.Serif)
+            Text(profileInitial, color = NodaThemeState.resolve(Color(0xFF6D5142)), fontSize = 19.sp, fontFamily = FontFamily.Serif)
         }
         Column(Modifier.weight(1f).padding(start = 12.dp)) {
             Text("Аккаунт", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Medium)
             Spacer(Modifier.height(3.dp))
-            Text("Локальный профиль", color = MutedInk, fontSize = 12.sp)
+            Text(displayName, color = MutedInk, fontSize = 12.sp)
         }
         IconMark(IconKind.Forward, SoftTerracotta, Modifier.size(16.dp))
     }
@@ -3423,33 +3522,42 @@ private fun BottomBar(selected: String, onSelect: (String) -> Unit, modifier: Mo
         Triple("AI", IconKind.Spark, "AI"),
         Triple("Настройки", IconKind.Settings, "Настройки")
     )
-    Row(
+    Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(if (NodaThemeState.darkMode) Color(0xFF211E1C) else Color(0xFF353333))
-            .padding(bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding())
-            .height(60.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceEvenly
+            .background(if (NodaThemeState.darkMode) Color(0xFF161311) else Color(0xFF353333))
     ) {
-        tabs.forEach { (label, icon, title) ->
-            val active = selected == label
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxSize()
-                    .clickable { onSelect(label) },
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center
-            ) {
-                val iconTint = if (active) SoftTerracotta else NodaThemeState.resolve(Color(0xFFB7A9A1))
-                if (icon == IconKind.Settings) {
-                    Icon(Icons.Filled.Settings, contentDescription = title, tint = iconTint, modifier = Modifier.size(22.dp))
-                } else {
-                    IconMark(kind = icon, tint = iconTint, modifier = Modifier.size(22.dp))
+        if (NodaThemeState.darkMode) {
+            Box(Modifier.fillMaxWidth().height(1.dp).background(CardBorder.copy(alpha = 0.7f)))
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding())
+                .height(60.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceEvenly
+        ) {
+            tabs.forEach { (label, icon, title) ->
+                val active = selected == label
+                val inactiveTint = if (NodaThemeState.darkMode) Color(0xFF9C8F87) else Color(0xFFB7A9A1)
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxSize()
+                        .clickable { onSelect(label) },
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    val iconTint = if (active) SoftTerracotta else inactiveTint
+                    if (icon == IconKind.Settings) {
+                        Icon(Icons.Filled.Settings, contentDescription = title, tint = iconTint, modifier = Modifier.size(22.dp))
+                    } else {
+                        IconMark(kind = icon, tint = iconTint, modifier = Modifier.size(22.dp))
+                    }
+                    Spacer(Modifier.height(5.dp))
+                    Text(title, color = if (active) SoftTerracotta else inactiveTint, fontSize = 11.sp)
                 }
-                Spacer(Modifier.height(5.dp))
-                Text(title, color = if (active) SoftTerracotta else NodaThemeState.resolve(Color(0xFFB7A9A1)), fontSize = 11.sp)
             }
         }
     }
