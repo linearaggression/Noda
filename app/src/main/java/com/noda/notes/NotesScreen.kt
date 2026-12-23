@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -38,7 +40,13 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.IosShare
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.ThumbDown
+import androidx.compose.material.icons.filled.ThumbUp
 import androidx.compose.material.icons.automirrored.filled.MenuBook
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -52,6 +60,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DatePickerDefaults
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DateRangePicker
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -96,6 +106,7 @@ private val Paper = Color(0xFFF4E9DD)
 private val Ink = Color(0xFF332F2E)
 private val MutedInk = Color(0xFF82736A)
 private val Accent = Color(0xFFE95B52)
+private val SoftTerracotta = Color(0xFFC98778)
 private val CardBorder = Color(0xFFE2D3C5)
 
 private data class NotePreview(
@@ -173,6 +184,8 @@ fun NotesScreen() {
     var creationDraftTitle by remember { mutableStateOf<String?>(null) }
     val replacedPreviewTitles = remember { androidx.compose.runtime.mutableStateListOf<String>() }
     var openedNote by remember { mutableStateOf<NotePreview?>(null) }
+    var showAiChat by remember { mutableStateOf(false) }
+    var activeAiChat by remember { mutableStateOf<AiChatPreview?>(null) }
     var query by remember { mutableStateOf("") }
     var selectedTab by remember { mutableStateOf("Заметки") }
     var sortNewestFirst by remember { mutableStateOf(true) }
@@ -250,6 +263,21 @@ fun NotesScreen() {
                     onOpenCollection = { openedCollection = it },
                     modifier = Modifier.fillMaxSize()
                 )
+            } else if (selectedTab == "AI") {
+                if (showAiChat) {
+                    AiChatScreen(
+                        chat = activeAiChat,
+                        onBack = { showAiChat = false; activeAiChat = null },
+                        onNewChat = { activeAiChat = null },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    AiHomeScreen(
+                        onNewChat = { activeAiChat = null; showAiChat = true },
+                        onOpenChat = { activeAiChat = it; showAiChat = true },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
             } else Column(modifier = Modifier.fillMaxSize()) {
                 Column(
                     modifier = Modifier
@@ -383,7 +411,7 @@ fun NotesScreen() {
                 }
             }
 
-            if (openedCollection == null) Box(
+            if (openedCollection == null && !(selectedTab == "AI" && showAiChat)) Box(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(
@@ -392,10 +420,11 @@ fun NotesScreen() {
                     )
                     .size(56.dp)
                     .clip(CircleShape)
-                    .background(Accent)
+                    .background(SoftTerracotta)
                     .clickable {
                         if (selectedTab == "Заметки") showNoteEditor = true
                         else if (selectedTab == "Коллекции" && openedCollection == null) showCollectionEditor = true
+                        else if (selectedTab == "AI") { activeAiChat = null; showAiChat = true }
                     }
             ) {
                 Canvas(Modifier.fillMaxSize().padding(19.dp)) {
@@ -405,7 +434,7 @@ fun NotesScreen() {
                 }
             }
 
-            if (!showCollectionEditor && openedCollection == null) {
+            if (!showCollectionEditor && openedCollection == null && !(selectedTab == "AI" && showAiChat)) {
                 BottomBar(
                     selected = selectedTab,
                     onSelect = { selectedTab = it },
@@ -565,8 +594,8 @@ private fun NoteEditorScreen(
                         .padding(end = 16.dp, top = 8.dp, bottom = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    IconMark(IconKind.ChevronBack, Color(0xFFB96859), Modifier.size(19.dp))
-                    Text("  Заметки", color = Color(0xFFB96859), fontSize = 14.sp)
+                    IconMark(IconKind.ChevronBack, SoftTerracotta, Modifier.size(19.dp))
+                    Text("  Заметки", color = SoftTerracotta, fontSize = 14.sp)
                 }
                 Spacer(Modifier.weight(1f))
                 listOf(Icons.Filled.AutoAwesome, Icons.Filled.Edit, Icons.Filled.MoreHoriz).forEach { icon ->
@@ -766,7 +795,8 @@ private fun SearchField(
     query: String,
     hasActiveFilters: Boolean,
     onQueryChange: (String) -> Unit,
-    onOpenFilters: () -> Unit
+    onOpenFilters: () -> Unit,
+    hint: String = "Найти заметку, идею или ссылку"
 ) {
     Row(
         modifier = Modifier
@@ -781,7 +811,7 @@ private fun SearchField(
         IconMark(kind = IconKind.Search, tint = Color(0xFF716258), modifier = Modifier.size(22.dp))
         Box(modifier = Modifier.weight(1f).padding(horizontal = 13.dp)) {
             if (query.isEmpty()) {
-                Text("Найти заметку, идею или ссылку", color = Color(0xFF817F7D), fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(hint, color = Color(0xFF817F7D), fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             BasicTextField(
                 value = query,
@@ -1169,8 +1199,8 @@ private fun NoteViewScreen(
                         .padding(end = 12.dp, top = 10.dp, bottom = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    IconMark(IconKind.ChevronBack, Color(0xFFB96859), Modifier.size(19.dp))
-                    Text("  Заметки", color = Color(0xFFB96859), fontSize = 14.sp)
+                    IconMark(IconKind.ChevronBack, SoftTerracotta, Modifier.size(19.dp))
+                    Text("  Заметки", color = SoftTerracotta, fontSize = 14.sp)
                 }
                 Spacer(Modifier.weight(1f))
                 listOf(Icons.Filled.AutoAwesome, if (isEditing) Icons.AutoMirrored.Filled.MenuBook else Icons.Filled.Edit, Icons.Filled.MoreHoriz).forEachIndexed { index, icon ->
@@ -1405,8 +1435,8 @@ private fun CollectionEditorScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(Modifier.clickable(onClick = onBack).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconMark(IconKind.ChevronBack, Color(0xFFB96859), Modifier.size(19.dp))
-                    Text("  Коллекции", color = Color(0xFFB96859), fontSize = 14.sp)
+                    IconMark(IconKind.ChevronBack, SoftTerracotta, Modifier.size(19.dp))
+                    Text("  Коллекции", color = SoftTerracotta, fontSize = 14.sp)
                 }
                 Spacer(Modifier.weight(1f))
                 Text("СОХРАНИТЬ", Modifier.clickable { onSave(title.trim(), description.trim(), selectedColor, patternSeed, selectedNoteTitles) }.padding(8.dp), color = Color(0xFFB96859), fontSize = 11.sp, letterSpacing = 1.2.sp, fontWeight = FontWeight.Medium)
@@ -1632,8 +1662,8 @@ private fun CollectionViewScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Row(Modifier.clickable(onClick = onBack), verticalAlignment = Alignment.CenterVertically) {
-                IconMark(IconKind.ChevronBack, Color(0xFFB96859), Modifier.size(19.dp))
-                Text("  Коллекции", color = Color(0xFFB96859), fontSize = 14.sp)
+                IconMark(IconKind.ChevronBack, SoftTerracotta, Modifier.size(19.dp))
+                Text("  Коллекции", color = SoftTerracotta, fontSize = 14.sp)
             }
             Spacer(Modifier.weight(1f))
             CircleAction(Icons.Filled.Edit, onEdit)
@@ -1897,13 +1927,556 @@ private fun CollectionCard(
     }
 }
 
+private data class AiChatPreview(
+    val title: String,
+    val date: String,
+    val messages: Int,
+    val question: String = "О чём я чаще всего пишу?",
+    val answer: String = "В твоих заметках повторяются темы идей, чтения и планирования.",
+    val daysAgo: Int = 0
+)
+private data class AiMessage(val text: String, val fromUser: Boolean, val reaction: Int = 0)
+
+private val aiChatPreviews = listOf(
+    AiChatPreview("Связи заметок о дизайне", "Сегодня", 6, daysAgo = 0),
+    AiChatPreview("Идеи для Noda", "Вчера", 3, daysAgo = 1),
+    AiChatPreview("Машинное обучение", "12 декабря", 8, daysAgo = 11),
+    AiChatPreview("Книги и заметки для чтения", "10 декабря", 4, daysAgo = 13)
+)
+
+@Composable
+private fun AiHomeScreen(onNewChat: () -> Unit, onOpenChat: (AiChatPreview) -> Unit, modifier: Modifier = Modifier) {
+    var query by remember { mutableStateOf("") }
+    var showFilters by remember { mutableStateOf(false) }
+    var selectedStartDate by remember { mutableStateOf<Long?>(null) }
+    var selectedEndDate by remember { mutableStateOf<Long?>(null) }
+    var draftStartDate by remember { mutableStateOf<Long?>(null) }
+    var draftEndDate by remember { mutableStateOf<Long?>(null) }
+    var selectedMessageRange by remember { mutableStateOf("Любое количество") }
+    var draftMessageRange by remember { mutableStateOf(selectedMessageRange) }
+    val chats = remember { mutableStateListOf<AiChatPreview>().apply { addAll(aiChatPreviews) } }
+    var renameChat by remember { mutableStateOf<AiChatPreview?>(null) }
+    var renameValue by remember { mutableStateOf("") }
+    var deleteChat by remember { mutableStateOf<AiChatPreview?>(null) }
+    val visibleChats = chats.filter { chat ->
+        val chatDate = utcTodayStartMillis() - chat.daysAgo * MILLIS_PER_DAY
+        val matchesDate = (selectedStartDate == null || chatDate >= selectedStartDate!!) &&
+            (selectedEndDate == null || chatDate < selectedEndDate!! + MILLIS_PER_DAY)
+        val matchesMessages = when (selectedMessageRange) {
+            "До 5" -> chat.messages <= 5
+            "6–10" -> chat.messages in 6..10
+            "Больше 10" -> chat.messages > 10
+            else -> true
+        }
+        chat.title.contains(query, ignoreCase = true) && matchesDate && matchesMessages
+    }
+    Column(
+        modifier = modifier
+            .padding(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding())
+    ) {
+        Column(Modifier.padding(horizontal = 20.dp)) {
+            Spacer(Modifier.height(20.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    "УМНЫЙ ПОИСК ПО ТВОИМ ЗАМЕТКАМ",
+                    color = Color(0xFF9B8275),
+                    fontSize = 11.sp,
+                    letterSpacing = 1.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(Modifier.size(12.dp))
+                Box(
+                    modifier = Modifier
+                        .size(54.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFFE9D9C9))
+                        .border(1.dp, Color(0xFFD8C5B4), CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("И", color = Color(0xFF6D5142), fontSize = 21.sp, fontFamily = FontFamily.Serif)
+                }
+            }
+            Spacer(Modifier.height(22.dp))
+            Text("История чатов", color = Ink, fontSize = 27.sp, fontFamily = FontFamily.Serif)
+            Spacer(Modifier.height(14.dp))
+            SearchField(
+                query = query,
+                hasActiveFilters = selectedStartDate != null || selectedEndDate != null || selectedMessageRange != "Любое количество",
+                onQueryChange = { query = it },
+                onOpenFilters = {
+                    draftStartDate = selectedStartDate
+                    draftEndDate = selectedEndDate
+                    draftMessageRange = selectedMessageRange
+                    showFilters = true
+                },
+                hint = "Найти чат"
+            )
+        }
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(top = 14.dp, bottom = 92.dp)
+        ) {
+            if (visibleChats.isEmpty()) {
+                Text("Чаты не найдены", color = MutedInk, fontSize = 15.sp, modifier = Modifier.padding(top = 18.dp))
+            } else {
+                visibleChats.forEach { chat ->
+                    AiChatCard(
+                        chat,
+                        onOpen = { onOpenChat(chat) },
+                        onRename = { renameValue = chat.title; renameChat = chat },
+                        onDelete = { deleteChat = chat }
+                    )
+                    Spacer(Modifier.height(10.dp))
+                }
+            }
+        }
+    }
+    if (showFilters) {
+        ChatFiltersScreen(
+            selectedStartDate = draftStartDate,
+            selectedEndDate = draftEndDate,
+            selectedMessageRange = draftMessageRange,
+            onDateRangeChange = { start, end -> draftStartDate = start; draftEndDate = end },
+            onMessageRangeChange = { draftMessageRange = it },
+            onClear = { draftStartDate = null; draftEndDate = null; draftMessageRange = "Любое количество" },
+            onApply = {
+                selectedStartDate = draftStartDate
+                selectedEndDate = draftEndDate
+                selectedMessageRange = draftMessageRange
+                showFilters = false
+            },
+            onDismiss = { showFilters = false }
+        )
+    }
+    renameChat?.let { chat ->
+        AlertDialog(
+            onDismissRequest = { renameChat = null },
+            title = { Text("Переименовать чат", color = Ink) },
+            text = {
+                BasicTextField(
+                    value = renameValue,
+                    onValueChange = { renameValue = it },
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = Ink, fontSize = 16.sp),
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp)
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val index = chats.indexOf(chat)
+                    if (index >= 0 && renameValue.isNotBlank()) chats[index] = chat.copy(title = renameValue.trim())
+                    renameChat = null
+                }) { Text("Сохранить", color = Ink) }
+            },
+            dismissButton = { TextButton(onClick = { renameChat = null }) { Text("Отмена", color = MutedInk) } },
+            containerColor = Color(0xFFFFFAF5)
+        )
+    }
+    deleteChat?.let { chat ->
+        AlertDialog(
+            onDismissRequest = { deleteChat = null },
+            title = { Text("Удалить чат?", color = Ink) },
+            text = { Text("«${chat.title}» будет удалён из истории.", color = MutedInk) },
+            confirmButton = {
+                TextButton(onClick = { chats.remove(chat); deleteChat = null }) {
+                    Text("Удалить", color = Color(0xFFB96859))
+                }
+            },
+            dismissButton = { TextButton(onClick = { deleteChat = null }) { Text("Отмена", color = MutedInk) } },
+            containerColor = Color(0xFFFFFAF5)
+        )
+    }
+}
+
+@Composable
+@OptIn(ExperimentalMaterial3Api::class)
+private fun ChatFiltersScreen(
+    selectedStartDate: Long?,
+    selectedEndDate: Long?,
+    selectedMessageRange: String,
+    onDateRangeChange: (Long?, Long?) -> Unit,
+    onMessageRangeChange: (String) -> Unit,
+    onClear: () -> Unit,
+    onApply: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    var showDatePicker by remember { mutableStateOf(false) }
+    Box(Modifier.fillMaxSize().background(Paper)) {
+        Column(Modifier.fillMaxSize()) {
+            Row(
+                Modifier.fillMaxWidth()
+                    .padding(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding())
+                    .padding(horizontal = 16.dp).height(56.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(Modifier.size(44.dp).clip(CircleShape).clickable(onClick = onDismiss), contentAlignment = Alignment.Center) {
+                    IconMark(IconKind.Back, SoftTerracotta, Modifier.size(22.dp))
+                }
+                Text("Фильтры чатов", Modifier.weight(1f), fontSize = 21.sp, fontWeight = FontWeight.Medium, color = Ink)
+                Text("Сбросить", Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onClear).padding(horizontal = 10.dp, vertical = 9.dp), color = MutedInk, fontSize = 14.sp)
+            }
+            Column(
+                Modifier.weight(1f).verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp).padding(top = 18.dp, bottom = 100.dp)
+            ) {
+                Text("Дата создания", fontSize = 14.sp, color = MutedInk, fontWeight = FontWeight.Medium)
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                        .background(Color(0xFFFFFBF7)).border(1.dp, CardBorder, RoundedCornerShape(16.dp))
+                        .clickable { showDatePicker = true }.padding(horizontal = 16.dp, vertical = 15.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconMark(IconKind.Calendar, MutedInk, Modifier.size(21.dp))
+                    Text(formatDateRange(selectedStartDate, selectedEndDate), Modifier.weight(1f).padding(start = 12.dp), color = Ink, fontSize = 16.sp)
+                    Text("Изменить", color = MutedInk, fontSize = 13.sp)
+                }
+                Spacer(Modifier.height(26.dp))
+                Text("Количество сообщений", fontSize = 14.sp, color = MutedInk, fontWeight = FontWeight.Medium)
+                Spacer(Modifier.height(9.dp))
+                listOf("Любое количество", "До 5", "6–10", "Больше 10").forEach { range ->
+                    val selected = selectedMessageRange == range
+                    Row(
+                        Modifier.fillMaxWidth().padding(bottom = 8.dp).clip(RoundedCornerShape(14.dp))
+                            .background(if (selected) Color(0xFFEDE6DE) else Color(0xFFFFFBF7))
+                            .border(1.dp, if (selected) Color(0xFFB7A698) else CardBorder, RoundedCornerShape(14.dp))
+                            .clickable { onMessageRangeChange(range) }.padding(horizontal = 15.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(range, Modifier.weight(1f), color = Ink, fontSize = 15.sp)
+                        SelectionMark(selected)
+                    }
+                }
+            }
+        }
+        Box(
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Paper)
+                .padding(horizontal = 20.dp)
+                .padding(top = 12.dp, bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 12.dp)
+                .height(54.dp).clip(RoundedCornerShape(16.dp)).background(Color(0xFF373331))
+                .clickable(onClick = onApply),
+            contentAlignment = Alignment.Center
+        ) { Text("Показать чаты", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Medium) }
+        if (showDatePicker) {
+            val russianConfiguration = Configuration(LocalConfiguration.current).apply {
+                setLocale(Locale.forLanguageTag("ru"))
+            }
+            val russianContext = LocalContext.current.createConfigurationContext(russianConfiguration)
+            val datePickerColors = DatePickerDefaults.colors(
+                containerColor = Color(0xFFFFFBF7),
+                titleContentColor = Ink,
+                headlineContentColor = Ink,
+                weekdayContentColor = MutedInk,
+                subheadContentColor = MutedInk,
+                navigationContentColor = Ink,
+                dayContentColor = Ink,
+                selectedDayContainerColor = Color(0xFF373331),
+                selectedDayContentColor = Color.White,
+                dayInSelectionRangeContainerColor = Color(0xFFE8E1D9),
+                dayInSelectionRangeContentColor = Ink,
+                todayDateBorderColor = Color(0xFF8A7568),
+                todayContentColor = Ink
+            )
+            CompositionLocalProvider(
+                LocalConfiguration provides russianConfiguration,
+                LocalContext provides russianContext
+            ) {
+                val pickerState = rememberDateRangePickerState(
+                    initialSelectedStartDateMillis = selectedStartDate,
+                    initialSelectedEndDateMillis = selectedEndDate
+                )
+                DatePickerDialog(
+                    onDismissRequest = { showDatePicker = false },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            onDateRangeChange(pickerState.selectedStartDateMillis, pickerState.selectedEndDateMillis)
+                            showDatePicker = false
+                        }) { Text("Готово", color = Ink) }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showDatePicker = false }) { Text("Отмена", color = MutedInk) }
+                    },
+                    colors = datePickerColors
+                ) {
+                    DateRangePicker(
+                        state = pickerState,
+                        title = { Text("Выбрать период", Modifier.padding(start = 24.dp)) },
+                        headline = {
+                            Text(
+                                if (pickerState.selectedStartDateMillis == null && pickerState.selectedEndDateMillis == null) "Начало — конец"
+                                else formatDateRange(pickerState.selectedStartDateMillis, pickerState.selectedEndDateMillis),
+                                Modifier.padding(start = 24.dp)
+                            )
+                        },
+                        showModeToggle = false,
+                        modifier = Modifier.heightIn(max = 560.dp),
+                        colors = datePickerColors
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AiChatScreen(chat: AiChatPreview?, onBack: () -> Unit, onNewChat: () -> Unit, modifier: Modifier = Modifier) {
+    var message by remember { mutableStateOf("") }
+    var showHelp by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val conversation = remember(chat) {
+        mutableStateListOf<AiMessage>().apply {
+            if (chat != null) {
+                add(AiMessage(chat.question, true))
+                add(AiMessage(chat.answer, false))
+            }
+        }
+    }
+    val examples = listOf(
+        "О чём я чаще всего пишу?",
+        "Найди заметки про дизайн",
+        "Какие идеи можно объединить?"
+    )
+    fun submit(text: String) {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return
+        conversation.add(AiMessage(trimmed, true))
+        conversation.add(AiMessage("Посмотрю на твои заметки и помогу найти ответ. Здесь пока отображается пример ответа AI.", false))
+        message = ""
+    }
+    Column(
+        modifier = modifier
+            .padding(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding())
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().height(58.dp).padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(Modifier.size(44.dp).clip(CircleShape).clickable(onClick = onBack), contentAlignment = Alignment.Center) {
+                IconMark(IconKind.ChevronBack, SoftTerracotta, Modifier.size(19.dp))
+            }
+            Text("AI", color = Color(0xFFB96859), fontSize = 16.sp, fontWeight = FontWeight.Medium)
+            Spacer(Modifier.weight(1f))
+            Box(
+                Modifier.size(38.dp).clip(CircleShape)
+                    .background(Color(0xFFFFFAF5))
+                    .border(1.dp, CardBorder, CircleShape)
+                    .clickable(onClick = onNewChat),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Filled.Add, contentDescription = "Новый чат", tint = SoftTerracotta, modifier = Modifier.size(21.dp))
+            }
+        }
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            if (conversation.isEmpty()) {
+                Text("Чем могу помочь?", color = Ink, fontSize = 27.sp, lineHeight = 32.sp, fontFamily = FontFamily.Serif)
+                Text(
+                    "Как работает AI?",
+                    color = Color(0xFFB96859),
+                    fontSize = 14.sp,
+                    modifier = Modifier.clickable { showHelp = true }.padding(vertical = 3.dp)
+                )
+                Spacer(Modifier.height(8.dp))
+                Text("Можно спросить", color = MutedInk, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                examples.forEach { example ->
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { submit(example) }
+                            .padding(vertical = 8.dp)
+                    ) {
+                        Text(example, color = Color(0xFF8F6557), fontSize = 15.sp)
+                        Spacer(Modifier.height(8.dp))
+                        Box(Modifier.fillMaxWidth().height(1.dp).background(CardBorder.copy(alpha = 0.65f)))
+                    }
+                }
+            } else {
+                conversation.forEachIndexed { index, item ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = if (item.fromUser) Arrangement.End else Arrangement.Start
+                    ) {
+                        Text(
+                            item.text,
+                                color = Ink,
+                            fontSize = 15.sp,
+                            lineHeight = 21.sp,
+                            modifier = Modifier
+                                .widthIn(max = 300.dp)
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(if (item.fromUser) SoftTerracotta else Color(0xFFF7F1EB))
+                                .then(if (item.fromUser) Modifier else Modifier.border(1.dp, CardBorder, RoundedCornerShape(18.dp)))
+                                .padding(horizontal = 15.dp, vertical = 12.dp)
+                        )
+                    }
+                    if (!item.fromUser) {
+                        Row(
+                            modifier = Modifier.padding(start = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            AiMessageAction(Icons.Filled.ContentCopy, "Скопировать") {
+                                val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                clipboard.setPrimaryClip(ClipData.newPlainText("Ответ AI", item.text))
+                            }
+                            AiMessageAction(Icons.Filled.ThumbUp, "Полезно", selected = item.reaction == 1) {
+                                conversation[index] = item.copy(reaction = if (item.reaction == 1) 0 else 1)
+                            }
+                            AiMessageAction(Icons.Filled.ThumbDown, "Не полезно", selected = item.reaction == -1) {
+                                conversation[index] = item.copy(reaction = if (item.reaction == -1) 0 else -1)
+                            }
+                            AiMessageAction(Icons.Filled.Refresh, "Перегенерировать") {
+                                conversation[index] = item.copy(text = "Вот ещё один вариант ответа по теме заметок.", reaction = 0)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp)
+                .padding(bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding())
+                .clip(RoundedCornerShape(24.dp))
+                .background(Color(0xFFFFFAF5))
+                .border(1.dp, CardBorder, RoundedCornerShape(24.dp))
+                .padding(start = 17.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(Modifier.weight(1f).padding(vertical = 7.dp)) {
+                if (message.isEmpty()) Text("Напишите сообщение...", color = MutedInk, fontSize = 16.sp)
+                BasicTextField(
+                    value = message,
+                    onValueChange = { message = it },
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = Ink, fontSize = 16.sp),
+                    maxLines = 4,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .size(42.dp)
+                    .clip(CircleShape)
+                    .background(SoftTerracotta)
+                    .clickable { submit(message) },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Filled.ArrowUpward, contentDescription = "Отправить", tint = Color(0xFFE8C9BF), modifier = Modifier.size(20.dp))
+            }
+        }
+    }
+    if (showHelp) {
+        AlertDialog(
+            onDismissRequest = { showHelp = false },
+            title = { Text("Справка по AI", color = Ink) },
+            text = { Text("Справка появится позже.", color = MutedInk) },
+            confirmButton = { TextButton(onClick = { showHelp = false }) { Text("Понятно", color = Ink) } },
+            containerColor = Color(0xFFFFFAF5)
+        )
+    }
+}
+
+@Composable
+private fun AiMessageAction(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, selected: Boolean = false, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier.size(34.dp).clip(CircleShape).clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            icon,
+            contentDescription = label,
+            tint = if (selected) Accent else Color(0xFF917E72),
+            modifier = Modifier.size(17.dp)
+        )
+    }
+}
+
+@Composable
+private fun AiChatCard(chat: AiChatPreview, onOpen: () -> Unit, onRename: () -> Unit, onDelete: () -> Unit) {
+    var menuExpanded by remember(chat.title) { mutableStateOf(false) }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(22.dp))
+            .background(Color(0xFFFFFAF5).copy(alpha = 0.88f))
+            .border(1.dp, CardBorder, RoundedCornerShape(22.dp))
+            .clickable(onClick = onOpen)
+            .padding(horizontal = 16.dp, vertical = 17.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                chat.title,
+                color = Ink,
+                fontSize = 20.sp,
+                lineHeight = 24.sp,
+                fontFamily = FontFamily.Serif,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.height(6.dp))
+            Text("${chat.date} · ${chat.messages} сообщений", color = MutedInk, fontSize = 13.sp)
+        }
+        Box {
+            Box(
+                modifier = Modifier.size(40.dp).clip(CircleShape).clickable { menuExpanded = true },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Filled.MoreHoriz, contentDescription = "Действия чата", tint = Color(0xFF806D61), modifier = Modifier.size(25.dp))
+            }
+            DropdownMenu(
+                expanded = menuExpanded,
+                onDismissRequest = { menuExpanded = false },
+                containerColor = Color(0xFFFFFAF5),
+                tonalElevation = 2.dp
+            ) {
+                DropdownMenuItem(
+                    text = {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Icon(Icons.Filled.Edit, contentDescription = null, tint = Color(0xFF806D61), modifier = Modifier.size(18.dp))
+                            Text("Переименовать", color = Ink)
+                        }
+                    },
+                    onClick = { menuExpanded = false; onRename() }
+                )
+                DropdownMenuItem(
+                    text = {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Icon(Icons.Filled.DeleteOutline, contentDescription = null, tint = Color(0xFFB96859), modifier = Modifier.size(18.dp))
+                            Text("Удалить чат", color = Color(0xFFB96859))
+                        }
+                    },
+                    onClick = { menuExpanded = false; onDelete() }
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun BottomBar(selected: String, onSelect: (String) -> Unit, modifier: Modifier = Modifier) {
     val tabs = listOf(
         Triple("Заметки", IconKind.Home, "Заметки"),
         Triple("Коллекции", IconKind.Collection, "Коллекции"),
         Triple("AI", IconKind.Spark, "AI"),
-        Triple("Настройки", IconKind.Sun, "Настройки")
+        Triple("Настройки", IconKind.Settings, "Настройки")
     )
     Row(
         modifier = modifier
@@ -1924,15 +2497,20 @@ private fun BottomBar(selected: String, onSelect: (String) -> Unit, modifier: Mo
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
-                IconMark(kind = icon, tint = if (active) Accent else Color(0xFFB7A9A1), modifier = Modifier.size(22.dp))
+                val iconTint = if (active) SoftTerracotta else Color(0xFFB7A9A1)
+                if (icon == IconKind.Settings) {
+                    Icon(Icons.Filled.Settings, contentDescription = title, tint = iconTint, modifier = Modifier.size(22.dp))
+                } else {
+                    IconMark(kind = icon, tint = iconTint, modifier = Modifier.size(22.dp))
+                }
                 Spacer(Modifier.height(5.dp))
-                Text(title, color = if (active) Accent else Color(0xFFB7A9A1), fontSize = 11.sp)
+                Text(title, color = if (active) SoftTerracotta else Color(0xFFB7A9A1), fontSize = 11.sp)
             }
         }
     }
 }
 
-private enum class IconKind { Search, Filter, Sort, Back, ChevronBack, Calendar, Home, Collection, Spark, Sun, EmptyNote, Photo, Edit, More }
+private enum class IconKind { Search, Filter, Sort, Back, ChevronBack, Calendar, Home, Collection, Spark, AiChat, Sun, Settings, EmptyNote, Photo, Edit, More }
 
 @Composable
 private fun IconMark(kind: IconKind, tint: Color, modifier: Modifier = Modifier) {
@@ -1994,10 +2572,29 @@ private fun IconMark(kind: IconKind, tint: Color, modifier: Modifier = Modifier)
                 line(.5f, .05f, .5f, .95f); line(.05f, .5f, .95f, .5f); line(.18f, .18f, .82f, .82f); line(.82f, .18f, .18f, .82f)
                 drawCircle(tint, s * .12f, style = Stroke(stroke))
             }
+            IconKind.AiChat -> {
+                drawRoundRect(
+                    tint,
+                    Offset(s * .1f, s * .12f),
+                    Size(s * .8f, s * .65f),
+                    androidx.compose.ui.geometry.CornerRadius(s * .18f),
+                    style = Stroke(stroke)
+                )
+                line(.27f, .77f, .18f, .91f); line(.18f, .91f, .4f, .77f)
+                line(.5f, .23f, .5f, .64f); line(.3f, .43f, .7f, .43f)
+                line(.36f, .29f, .64f, .57f); line(.64f, .29f, .36f, .57f)
+            }
             IconKind.Sun -> {
                 drawCircle(tint, s * .22f, style = Stroke(stroke))
                 line(.5f, .02f, .5f, .18f); line(.5f, .82f, .5f, .98f); line(.02f, .5f, .18f, .5f); line(.82f, .5f, .98f, .5f)
                 line(.16f, .16f, .27f, .27f); line(.73f, .73f, .84f, .84f); line(.84f, .16f, .73f, .27f); line(.27f, .73f, .16f, .84f)
+            }
+            IconKind.Settings -> {
+                drawCircle(tint, s * .25f, style = Stroke(stroke))
+                line(.5f, .04f, .5f, .18f); line(.5f, .82f, .5f, .96f)
+                line(.04f, .5f, .18f, .5f); line(.82f, .5f, .96f, .5f)
+                line(.17f, .17f, .27f, .27f); line(.73f, .73f, .83f, .83f)
+                line(.83f, .17f, .73f, .27f); line(.27f, .73f, .17f, .83f)
             }
             IconKind.EmptyNote -> {
                 val corner = s * .12f
