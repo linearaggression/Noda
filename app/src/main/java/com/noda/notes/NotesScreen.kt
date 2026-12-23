@@ -112,6 +112,8 @@ import kotlin.random.Random
 import java.util.Locale
 import java.util.TimeZone
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.CancellationException
 
 private val Paper get() = NodaThemeState.resolve(Color(0xFFF4E9DD))
 private val Ink get() = NodaThemeState.resolve(Color(0xFF332F2E))
@@ -300,6 +302,8 @@ fun NotesScreen() {
     var showAiChat by remember { mutableStateOf(false) }
     var activeAiChat by remember { mutableStateOf<AiChatPreview?>(null) }
     var query by remember { mutableStateOf("") }
+    var rankedSearchNotes by remember { mutableStateOf<List<NotePreview>?>(null) }
+    var semanticSearchStatus by remember { mutableStateOf<String?>(null) }
     var selectedTab by remember { mutableStateOf("Заметки") }
     var noteSortExpanded by remember { mutableStateOf(false) }
     var settingsPage by remember { mutableStateOf<String?>(null) }
@@ -363,18 +367,44 @@ fun NotesScreen() {
     }
     val exportMarkdownLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/markdown")) { finishExport(it) }
     val exportTextLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { finishExport(it) }
-    val notes = remember(allNotes, query, sortNewestFirst, selectedCollections, onlyWithImages, selectedStartDate, selectedEndDate) {
+    val notes = remember(allNotes, sortNewestFirst, selectedCollections, onlyWithImages, selectedStartDate, selectedEndDate) {
         val filtered = allNotes.filter {
-            val matchesQuery = query.isBlank() || it.title.contains(query, ignoreCase = true) ||
-                it.excerpt.contains(query, ignoreCase = true)
             val matchesCollection = selectedCollections.isEmpty() || it.collectionNames.any { name -> name in selectedCollections }
             val matchesImageFilter = !onlyWithImages || it.hasImage
             val noteDate = utcTodayStartMillis() - it.daysAgo * MILLIS_PER_DAY
             val matchesDate = (selectedStartDate == null || noteDate >= selectedStartDate!!) &&
                 (selectedEndDate == null || noteDate < selectedEndDate!! + MILLIS_PER_DAY)
-            matchesQuery && matchesCollection && matchesImageFilter && matchesDate
+            matchesCollection && matchesImageFilter && matchesDate
         }
         if (sortNewestFirst) filtered else filtered.reversed()
+    }
+
+    val visibleNotes = if (query.isBlank()) notes else rankedSearchNotes ?: notes.filter {
+        it.title.contains(query, ignoreCase = true) || it.excerpt.contains(query, ignoreCase = true)
+    }
+
+    LaunchedEffect(query, allNotes, selectedCollections, onlyWithImages, selectedStartDate, selectedEndDate) {
+        rankedSearchNotes = null
+        if (query.isBlank()) {
+            semanticSearchStatus = null
+            return@LaunchedEffect
+        }
+        delay(400)
+        semanticSearchStatus = "Ищу в заметках с помощью AI…"
+        runCatching {
+            val eligibleNotes = notes
+            val matchingIndexes = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                NoteSearchRepository.findRelevant(query, eligibleNotes)
+            }
+            rankedSearchNotes = matchingIndexes.mapNotNull(eligibleNotes::getOrNull)
+            semanticSearchStatus = null
+        }.onFailure { error ->
+            if (error is CancellationException) throw error
+            semanticSearchStatus = "AI-поиск недоступен — показан поиск по словам"
+            rankedSearchNotes = notes.filter {
+                it.title.contains(query, ignoreCase = true) || it.excerpt.contains(query, ignoreCase = true)
+            }
+        }
     }
 
     LaunchedEffect(userNotes.toList(), createdCollections.toList(), replacedPreviewTitles.toList(), deletedCollectionNames.toList()) {
@@ -505,6 +535,9 @@ fun NotesScreen() {
                             showFilters = true
                         }
                     )
+                    semanticSearchStatus?.let { status ->
+                        Text(status, modifier = Modifier.padding(top = 6.dp, start = 4.dp), color = MutedInk, fontSize = 12.sp)
+                    }
                     Spacer(Modifier.height(12.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -552,7 +585,7 @@ fun NotesScreen() {
                     Spacer(Modifier.height(16.dp))
                 }
 
-                if (notesColumns > 1 && notes.isNotEmpty()) {
+                if (notesColumns > 1 && visibleNotes.isNotEmpty()) {
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(notesColumns),
                         modifier = Modifier.weight(1f),
@@ -560,15 +593,15 @@ fun NotesScreen() {
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        gridItems(notes) { note -> NoteCard(note, columns = notesColumns, onClick = { openedNote = note }) }
+                        gridItems(visibleNotes) { note -> NoteCard(note, columns = notesColumns, onClick = { openedNote = note }) }
                     }
                 } else LazyColumn(
                     modifier = Modifier.weight(1f),
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(start = horizontal, end = horizontal, top = 0.dp, bottom = 92.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
-                    items(notes) { note -> NoteCard(note, onClick = { openedNote = note }) }
-                    if (notes.isEmpty()) item {
+                    items(visibleNotes) { note -> NoteCard(note, onClick = { openedNote = note }) }
+                    if (visibleNotes.isEmpty()) item {
                         Column(
                             modifier = Modifier.fillParentMaxSize().padding(bottom = 80.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
