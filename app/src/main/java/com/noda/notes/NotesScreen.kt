@@ -50,7 +50,9 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.ThumbDown
 import androidx.compose.material.icons.filled.ThumbUp
+import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.MenuBook
+import androidx.compose.material.icons.automirrored.filled.NoteAdd
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -216,6 +218,8 @@ private const val PREF_THEME_CHOICE = "theme_choice"
 private const val PREF_TEXT_SCALE = "text_scale"
 private const val PREF_ACCENT_CHOICE = "accent_choice"
 private const val PREF_PROFILE_NAME = "profile_name"
+private const val PREF_AI_CHATS = "ai_chats_v1"
+private const val PREF_AI_CHATS_SEEDED = "ai_chats_seeded_v1"
 
 private fun NotePreview.toJson(): JSONObject = JSONObject().apply {
     put("id", id)
@@ -423,8 +427,10 @@ fun NotesScreen() {
         }
     }
     var openedNoteId by remember { mutableStateOf<String?>(null) }
+    val aiChats = remember(localPrefs) { mutableStateListOf<AiChatPreview>().apply { addAll(loadInitialAiChats(localPrefs)) } }
     var showAiChat by remember { mutableStateOf(false) }
-    var activeAiChat by remember { mutableStateOf<AiChatPreview?>(null) }
+    var activeAiChatId by remember { mutableStateOf<String?>(null) }
+    var aiFocusedNoteId by remember { mutableStateOf<String?>(null) }
     var aiChatSession by remember { mutableStateOf(0) }
     var query by remember { mutableStateOf("") }
     var rankedSearchNotes by remember { mutableStateOf<List<NotePreview>?>(null) }
@@ -515,6 +521,8 @@ fun NotesScreen() {
         if (sortNewestFirst) filtered.sortedBy { it.daysAgo } else filtered.sortedByDescending { it.daysAgo }
     }
     val openedNote = allNotes.find { it.id == openedNoteId }
+    val activeAiChat = aiChats.find { it.id == activeAiChatId }
+    val aiFocusedNote = allNotes.find { it.id == aiFocusedNoteId }
 
     val visibleNotes = if (query.isBlank()) notes else rankedSearchNotes ?: notes.filter {
         it.title.contains(query, ignoreCase = true) || it.excerpt.contains(query, ignoreCase = true)
@@ -551,14 +559,16 @@ fun NotesScreen() {
         }
     }
 
-    LaunchedEffect(userNotes.toList(), createdCollections.toList(), replacedPreviewTitles.toList(), deletedCollectionNames.toList()) {
+    LaunchedEffect(userNotes.toList(), createdCollections.toList(), replacedPreviewTitles.toList(), deletedCollectionNames.toList(), aiChats.toList()) {
         val notesJson = JSONArray().apply { userNotes.forEach { put(it.toJson()) } }.toString()
         val collectionsJson = JSONArray().apply { createdCollections.forEach { put(it.toJson()) } }.toString()
+        val chatsJson = JSONArray().apply { aiChats.forEach { put(it.toJson()) } }.toString()
         localPrefs.edit()
             .putString(PREF_USER_NOTES, notesJson)
             .putString(PREF_CREATED_COLLECTIONS, collectionsJson)
             .putStringSet(PREF_REPLACED_PREVIEWS, replacedPreviewTitles.toSet())
             .putStringSet(PREF_DELETED_COLLECTIONS, deletedCollectionNames.toSet())
+            .putString(PREF_AI_CHATS, chatsJson)
             .apply()
     }
 
@@ -573,7 +583,7 @@ fun NotesScreen() {
             showCollectionEditor -> showCollectionEditor = false
             openedNote != null -> openedNoteId = null
             openedCollection != null -> openedCollection = null
-            selectedTab == "AI" && showAiChat -> { showAiChat = false; activeAiChat = null }
+            selectedTab == "AI" && showAiChat -> { showAiChat = false; activeAiChatId = null; aiFocusedNoteId = null }
             selectedTab == "Настройки" && settingsPage != null -> settingsPage = null
             selectedTab != "Заметки" -> selectedTab = "Заметки"
         }
@@ -639,16 +649,69 @@ fun NotesScreen() {
                     AiChatScreen(
                         chat = activeAiChat,
                         notes = allNotes,
-                        onBack = { showAiChat = false; activeAiChat = null },
-                        onNewChat = { activeAiChat = null; aiChatSession++ },
+                        focusedNote = aiFocusedNote,
+                        onBack = { showAiChat = false; activeAiChatId = null; aiFocusedNoteId = null },
+                        onNewChat = { activeAiChatId = null; aiFocusedNoteId = null; aiChatSession++ },
+                        onSaveConversation = { messages ->
+                            if (messages.isEmpty()) return@AiChatScreen
+                            val firstQuestion = messages.firstOrNull { it.fromUser }?.text.orEmpty()
+                            val firstAnswer = messages.firstOrNull { !it.fromUser }?.text.orEmpty()
+                            val currentId = activeAiChatId
+                            val existingIndex = if (currentId != null) aiChats.indexOfFirst { it.id == currentId } else -1
+                            if (existingIndex >= 0) {
+                                val existing = aiChats[existingIndex]
+                                aiChats[existingIndex] = existing.copy(
+                                    date = "Сегодня",
+                                    daysAgo = 0,
+                                    messages = messages.size,
+                                    question = firstQuestion.ifBlank { existing.question },
+                                    answer = firstAnswer.ifBlank { existing.answer },
+                                    history = messages
+                                )
+                            } else {
+                                val rawTitle = aiFocusedNote?.title?.let { "О заметке: $it" }
+                                    ?: firstQuestion.lineSequence().firstOrNull().orEmpty().trim()
+                                val title = rawTitle.take(44).ifBlank { "Новый чат" }
+                                val created = AiChatPreview(
+                                    title = title,
+                                    date = "Сегодня",
+                                    messages = messages.size,
+                                    question = firstQuestion,
+                                    answer = firstAnswer,
+                                    daysAgo = 0,
+                                    history = messages
+                                )
+                                aiChats.add(0, created)
+                                activeAiChatId = created.id
+                            }
+                        },
+                        onSaveAsNote = { suggestedTitle, content ->
+                            val newNote = NotePreview(
+                                collection = "Идеи",
+                                title = suggestedTitle.ifBlank { "Заметка из AI-чата" },
+                                excerpt = content.trim(),
+                                date = "сегодня",
+                                daysAgo = 0,
+                                collectionNames = setOf("Идеи")
+                            )
+                            userNotes.add(0, newNote)
+                        },
                         resetKey = aiChatSession,
                         modifier = Modifier.fillMaxSize()
                     )
                 } else {
                     AiHomeScreen(
+                        chats = aiChats,
                         profileInitial = profileInitial,
-                        onNewChat = { activeAiChat = null; aiChatSession++; showAiChat = true },
-                        onOpenChat = { activeAiChat = it; showAiChat = true },
+                        onNewChat = { activeAiChatId = null; aiFocusedNoteId = null; aiChatSession++; showAiChat = true },
+                        onOpenChat = { activeAiChatId = it.id; aiFocusedNoteId = null; aiChatSession++; showAiChat = true },
+                        onRenameChat = { target, newTitle ->
+                            val idx = aiChats.indexOfFirst { it.id == target.id }
+                            if (idx >= 0) aiChats[idx] = aiChats[idx].copy(title = newTitle)
+                        },
+                        onDeleteChat = { target ->
+                            aiChats.removeAll { it.id == target.id }
+                        },
                         onAvatarClick = openAccountSettings,
                         modifier = Modifier.fillMaxSize()
                     )
@@ -818,7 +881,7 @@ fun NotesScreen() {
                     .clickable {
                         if (selectedTab == "Заметки") showNoteEditor = true
                         else if (selectedTab == "Коллекции" && openedCollection == null) showCollectionEditor = true
-                        else if (selectedTab == "AI") { activeAiChat = null; showAiChat = true }
+                        else if (selectedTab == "AI") { activeAiChatId = null; aiFocusedNoteId = null; aiChatSession++; showAiChat = true }
                     }
             ) {
                 Canvas(Modifier.fillMaxSize().padding(19.dp)) {
@@ -882,6 +945,7 @@ fun NotesScreen() {
                         userNotes.clear()
                         createdCollections.clear()
                         deletedCollectionNames.clear()
+                        aiChats.clear()
                         showClearDataDialog = false
                         dataMessage = "Локальные данные очищены"
                     }) { Text("Очистить", color = NodaThemeState.resolve(Color(0xFFB96859))) }
@@ -953,6 +1017,14 @@ fun NotesScreen() {
                 onDelete = { deleted ->
                     userNotes.removeAll { it.id == deleted.id }
                     openedNoteId = null
+                },
+                onDiscussWithAi = { target ->
+                    openedNoteId = null
+                    selectedTab = "AI"
+                    activeAiChatId = null
+                    aiFocusedNoteId = target.id
+                    aiChatSession++
+                    showAiChat = true
                 },
                 onSave = { saved ->
                     val existingIndex = userNotes.indexOfFirst { it.id == saved.id }
@@ -1709,6 +1781,7 @@ private fun NoteViewScreen(
     onBack: () -> Unit,
     onOpenNote: (NotePreview) -> Unit,
     onDelete: (NotePreview) -> Unit,
+    onDiscussWithAi: (NotePreview) -> Unit = {},
     onSave: (NotePreview) -> Unit
 ) {
     var isEditing by remember(note.id) { mutableStateOf(false) }
@@ -1909,6 +1982,11 @@ private fun NoteViewScreen(
                 ) {
                     Box(Modifier.align(Alignment.CenterHorizontally).padding(top = 12.dp, bottom = 22.dp).size(width = 42.dp, height = 5.dp).clip(CircleShape).background(NodaThemeState.resolve(Color(0xFFD4C3B4))))
                     Text("Действия с заметкой", color = Ink, fontSize = 30.sp, fontFamily = FontFamily.Serif, modifier = Modifier.padding(bottom = 22.dp))
+                    NoteActionRow(Icons.AutoMirrored.Filled.Chat, "Обсудить с AI") {
+                        showActions = false
+                        onDiscussWithAi(note)
+                    }
+                    NoteActionDivider()
                     NoteActionRow(Icons.Filled.IosShare, "Поделиться") {
                         val send = Intent(Intent.ACTION_SEND).apply {
                             type = "text/plain"
@@ -2582,10 +2660,61 @@ private data class AiChatPreview(
     val messages: Int,
     val question: String = "О чём я чаще всего пишу?",
     val answer: String = "В твоих заметках повторяются темы идей, чтения и планирования.",
-    val daysAgo: Int = 0
+    val daysAgo: Int = 0,
+    val history: List<AiMessage> = emptyList(),
+    val id: String = java.util.UUID.randomUUID().toString()
 )
 private data class AiMessage(val text: String, val fromUser: Boolean, val reaction: Int = 0)
 private data class AiPendingRetry(val history: List<AiMessage>, val replaceIndex: Int?)
+
+private fun AiChatPreview.toJson(): JSONObject = JSONObject().apply {
+    put("id", id)
+    put("title", title)
+    put("date", date)
+    put("messages", messages)
+    put("question", question)
+    put("answer", answer)
+    put("daysAgo", daysAgo)
+    put("history", JSONArray().apply {
+        history.forEach { msg ->
+            put(JSONObject().put("text", msg.text).put("fromUser", msg.fromUser).put("reaction", msg.reaction))
+        }
+    })
+}
+
+private fun aiChatFromJson(json: JSONObject): AiChatPreview {
+    val historyArray = json.optJSONArray("history")
+    val parsedHistory = if (historyArray != null) {
+        List(historyArray.length()) { index ->
+            val obj = historyArray.getJSONObject(index)
+            AiMessage(
+                text = obj.optString("text"),
+                fromUser = obj.optBoolean("fromUser"),
+                reaction = obj.optInt("reaction", 0)
+            )
+        }
+    } else emptyList()
+    return AiChatPreview(
+        title = json.optString("title", "Чат"),
+        date = json.optString("date", "Сегодня"),
+        messages = json.optInt("messages", parsedHistory.size),
+        question = json.optString("question"),
+        answer = json.optString("answer"),
+        daysAgo = json.optInt("daysAgo"),
+        history = parsedHistory,
+        id = json.optString("id").ifBlank { java.util.UUID.randomUUID().toString() }
+    )
+}
+
+private fun loadInitialAiChats(prefs: SharedPreferences): List<AiChatPreview> {
+    val saved = runCatching {
+        val array = JSONArray(prefs.getString(PREF_AI_CHATS, "[]"))
+        List(array.length()) { index -> aiChatFromJson(array.getJSONObject(index)) }
+    }.getOrDefault(emptyList())
+    if (saved.isNotEmpty() || prefs.getBoolean(PREF_AI_CHATS_SEEDED, false)) return saved
+    prefs.edit().putBoolean(PREF_AI_CHATS_SEEDED, true).apply()
+    return aiChatPreviews
+}
 
 private val aiChatPreviews = listOf(
     AiChatPreview(
@@ -2616,9 +2745,12 @@ private val aiChatPreviews = listOf(
 
 @Composable
 private fun AiHomeScreen(
+    chats: List<AiChatPreview>,
     profileInitial: String = "И",
     onNewChat: () -> Unit,
     onOpenChat: (AiChatPreview) -> Unit,
+    onRenameChat: (AiChatPreview, String) -> Unit,
+    onDeleteChat: (AiChatPreview) -> Unit,
     onAvatarClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -2630,7 +2762,6 @@ private fun AiHomeScreen(
     var draftEndDate by remember { mutableStateOf<Long?>(null) }
     var selectedMessageRange by remember { mutableStateOf("Любое количество") }
     var draftMessageRange by remember { mutableStateOf(selectedMessageRange) }
-    val chats = remember { mutableStateListOf<AiChatPreview>().apply { addAll(aiChatPreviews) } }
     var renameChat by remember { mutableStateOf<AiChatPreview?>(null) }
     var renameValue by remember { mutableStateOf("") }
     var deleteChat by remember { mutableStateOf<AiChatPreview?>(null) }
@@ -2725,8 +2856,7 @@ private fun AiHomeScreen(
             },
             confirmButton = {
                 TextButton(onClick = {
-                    val index = chats.indexOf(chat)
-                    if (index >= 0 && renameValue.isNotBlank()) chats[index] = chat.copy(title = renameValue.trim())
+                    if (renameValue.isNotBlank()) onRenameChat(chat, renameValue.trim())
                     renameChat = null
                 }) { Text("Сохранить", color = Ink) }
             },
@@ -2740,7 +2870,7 @@ private fun AiHomeScreen(
             title = { Text("Удалить чат?", color = Ink) },
             text = { Text("«${chat.title}» будет удалён из истории.", color = MutedInk) },
             confirmButton = {
-                TextButton(onClick = { chats.remove(chat); deleteChat = null }) {
+                TextButton(onClick = { onDeleteChat(chat); deleteChat = null }) {
                     Text("Удалить", color = NodaThemeState.resolve(Color(0xFFB96859)))
                 }
             },
@@ -2888,34 +3018,62 @@ private fun ChatFiltersScreen(
 }
 
 @Composable
-private fun AiChatScreen(chat: AiChatPreview?, notes: List<NotePreview>, onBack: () -> Unit, onNewChat: () -> Unit, resetKey: Int, modifier: Modifier = Modifier) {
-    var message by remember(chat, resetKey) { mutableStateOf("") }
-    var showHelp by remember(chat, resetKey) { mutableStateOf(false) }
-    var isSending by remember(chat, resetKey) { mutableStateOf(false) }
-    var requestError by remember(chat, resetKey) { mutableStateOf<String?>(null) }
-    var pendingRetry by remember(chat, resetKey) { mutableStateOf<AiPendingRetry?>(null) }
+private fun AiChatScreen(
+    chat: AiChatPreview?,
+    notes: List<NotePreview>,
+    focusedNote: NotePreview? = null,
+    onBack: () -> Unit,
+    onNewChat: () -> Unit,
+    onSaveConversation: (List<AiMessage>) -> Unit = {},
+    onSaveAsNote: (String, String) -> Unit = { _, _ -> },
+    resetKey: Int,
+    modifier: Modifier = Modifier
+) {
+    var message by remember(resetKey) { mutableStateOf("") }
+    var showHelp by remember(resetKey) { mutableStateOf(false) }
+    var isSending by remember(resetKey) { mutableStateOf(false) }
+    var requestError by remember(resetKey) { mutableStateOf<String?>(null) }
+    var pendingRetry by remember(resetKey) { mutableStateOf<AiPendingRetry?>(null) }
     val context = LocalContext.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
-    val conversation = remember(chat, resetKey) {
+    val conversation = remember(resetKey) {
         mutableStateListOf<AiMessage>().apply {
             if (chat != null) {
-                add(AiMessage(chat.question, true))
-                add(AiMessage(chat.answer, false))
+                if (chat.history.isNotEmpty()) {
+                    addAll(chat.history)
+                } else {
+                    if (chat.question.isNotBlank()) add(AiMessage(chat.question, true))
+                    if (chat.answer.isNotBlank()) add(AiMessage(chat.answer, false))
+                }
             }
         }
     }
-    val examples = listOf(
-        "О чём я чаще всего пишу?",
-        "Найди заметки про дизайн",
-        "Какие идеи можно объединить?"
-    )
+    val examples = remember(focusedNote?.id) {
+        if (focusedNote != null) {
+            listOf(
+                "Сделай короткую выжимку из заметки «${focusedNote.title}»",
+                "Выдели основные задачи и шаги из заметки «${focusedNote.title}»",
+                "Что можно дополнить или уточнить в заметке «${focusedNote.title}»?"
+            )
+        } else {
+            listOf(
+                "О чём я чаще всего пишу?",
+                "Найди заметки про дизайн",
+                "Какие идеи можно объединить?"
+            )
+        }
+    }
     fun requestAnswer(history: List<AiMessage>, replaceIndex: Int? = null) {
         if (isSending) return
         isSending = true
         requestError = null
         pendingRetry = null
         val requestHistory = history.map { AiRequestMessage(if (it.fromUser) "user" else "assistant", it.text) }
-        val notesSnapshot = notes.toList()
+        val notesSnapshot = if (focusedNote != null) {
+            listOf(focusedNote) + notes.filterNot { it.id == focusedNote.id }
+        } else {
+            notes.toList()
+        }
         scope.launch {
             try {
                 val answer = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -2924,6 +3082,7 @@ private fun AiChatScreen(chat: AiChatPreview?, notes: List<NotePreview>, onBack:
                 val response = AiMessage(answer, false)
                 if (replaceIndex != null && replaceIndex in conversation.indices) conversation[replaceIndex] = response
                 else conversation.add(response)
+                onSaveConversation(conversation.toList())
             } catch (error: Exception) {
                 pendingRetry = AiPendingRetry(history, replaceIndex)
                 requestError = if (error is java.io.IOException) {
@@ -2940,6 +3099,7 @@ private fun AiChatScreen(chat: AiChatPreview?, notes: List<NotePreview>, onBack:
         val trimmed = text.trim()
         if (trimmed.isEmpty() || isSending) return
         conversation.add(AiMessage(trimmed, true))
+        onSaveConversation(conversation.toList())
         message = ""
         requestAnswer(conversation.toList())
     }
@@ -2983,13 +3143,37 @@ private fun AiChatScreen(chat: AiChatPreview?, notes: List<NotePreview>, onBack:
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             if (conversation.isEmpty()) {
-                Text("Чем могу помочь?", color = Ink, fontSize = 27.sp, lineHeight = 32.sp, fontFamily = FontFamily.Serif)
                 Text(
-                    "Как работает AI?",
-                    color = AccentStrong,
-                    fontSize = 14.sp,
-                    modifier = Modifier.clickable { showHelp = true }.padding(vertical = 3.dp)
+                    if (focusedNote != null) "Обсудим заметку" else "Чем могу помочь?",
+                    color = Ink,
+                    fontSize = 27.sp,
+                    lineHeight = 32.sp,
+                    fontFamily = FontFamily.Serif
                 )
+                if (focusedNote != null) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(NodaThemeState.resolve(Color(0xFFFFFAF5)))
+                            .border(1.dp, CardBorder, RoundedCornerShape(14.dp))
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
+                        Text(
+                            "Заметка: ${focusedNote.title}",
+                            color = MutedInk,
+                            fontSize = 13.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                } else {
+                    Text(
+                        "Как работает AI?",
+                        color = AccentStrong,
+                        fontSize = 14.sp,
+                        modifier = Modifier.clickable { showHelp = true }.padding(vertical = 3.dp)
+                    )
+                }
                 Spacer(Modifier.height(8.dp))
                 Text("Можно спросить", color = MutedInk, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                 examples.forEach { example ->
@@ -3035,12 +3219,23 @@ private fun AiChatScreen(chat: AiChatPreview?, notes: List<NotePreview>, onBack:
                             AiMessageAction(Icons.Filled.ContentCopy, "Скопировать") {
                                 val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as ClipboardManager
                                 clipboard.setPrimaryClip(ClipData.newPlainText("Ответ AI", item.text))
+                                Toast.makeText(context, "Ответ скопирован", Toast.LENGTH_SHORT).show()
+                            }
+                            AiMessageAction(Icons.AutoMirrored.Filled.NoteAdd, "Сохранить в заметки") {
+                                val prevUserQuestion = conversation.take(index).lastOrNull { it.fromUser }?.text.orEmpty()
+                                val titleCandidate = prevUserQuestion.lineSequence().firstOrNull().orEmpty().trim()
+                                    .ifBlank { item.text.lineSequence().firstOrNull().orEmpty().removePrefix("#").trim() }
+                                    .take(60)
+                                onSaveAsNote(titleCandidate, item.text)
+                                Toast.makeText(context, "Сохранено в заметки", Toast.LENGTH_SHORT).show()
                             }
                             AiMessageAction(Icons.Filled.ThumbUp, "Полезно", selected = item.reaction == 1) {
                                 conversation[index] = item.copy(reaction = if (item.reaction == 1) 0 else 1)
+                                onSaveConversation(conversation.toList())
                             }
                             AiMessageAction(Icons.Filled.ThumbDown, "Не полезно", selected = item.reaction == -1) {
                                 conversation[index] = item.copy(reaction = if (item.reaction == -1) 0 else -1)
+                                onSaveConversation(conversation.toList())
                             }
                             AiMessageAction(Icons.Filled.Refresh, "Перегенерировать") {
                                 requestAnswer(conversation.take(index), replaceIndex = index)
