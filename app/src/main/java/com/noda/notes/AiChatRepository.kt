@@ -2,6 +2,7 @@ package com.noda.notes
 
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -45,17 +46,32 @@ internal object AiChatRepository {
             .put("model", MODEL)
             .put("messages", requestMessages)
             .put("temperature", 0.4)
-            .put("max_tokens", 1200)
+            .put("max_tokens", 700)
             .toString()
 
+        var lastConnectionError: IOException? = null
+        repeat(2) { attempt ->
+            try {
+                return sendRequest(apiKey, payload)
+            } catch (error: IOException) {
+                lastConnectionError = error
+                if (attempt == 0) Thread.sleep(700)
+            }
+        }
+        throw IOException("Соединение с AI оборвалось после повтора.", lastConnectionError)
+    }
+
+    private fun sendRequest(apiKey: String, payload: String): String {
         val connection = (URL(ENDPOINT).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
-            connectTimeout = 20_000
-            readTimeout = 90_000
+            connectTimeout = 15_000
+            readTimeout = 60_000
             doOutput = true
+            useCaches = false
             setRequestProperty("Authorization", "Bearer $apiKey")
             setRequestProperty("Content-Type", "application/json; charset=utf-8")
             setRequestProperty("Accept", "application/json")
+            setRequestProperty("Connection", "close")
         }
         try {
             connection.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }

@@ -2252,6 +2252,7 @@ private data class AiChatPreview(
     val daysAgo: Int = 0
 )
 private data class AiMessage(val text: String, val fromUser: Boolean, val reaction: Int = 0)
+private data class AiPendingRetry(val history: List<AiMessage>, val replaceIndex: Int?)
 
 private val aiChatPreviews = listOf(
     AiChatPreview("Связи заметок о дизайне", "Сегодня", 6, daysAgo = 0),
@@ -2524,6 +2525,7 @@ private fun AiChatScreen(chat: AiChatPreview?, notes: List<NotePreview>, onBack:
     var showHelp by remember { mutableStateOf(false) }
     var isSending by remember(chat) { mutableStateOf(false) }
     var requestError by remember(chat) { mutableStateOf<String?>(null) }
+    var pendingRetry by remember(chat) { mutableStateOf<AiPendingRetry?>(null) }
     val context = LocalContext.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val conversation = remember(chat) {
@@ -2543,6 +2545,7 @@ private fun AiChatScreen(chat: AiChatPreview?, notes: List<NotePreview>, onBack:
         if (isSending) return
         isSending = true
         requestError = null
+        pendingRetry = null
         val requestHistory = history.map { AiRequestMessage(if (it.fromUser) "user" else "assistant", it.text) }
         val notesSnapshot = notes.toList()
         scope.launch {
@@ -2554,7 +2557,12 @@ private fun AiChatScreen(chat: AiChatPreview?, notes: List<NotePreview>, onBack:
                 if (replaceIndex != null && replaceIndex in conversation.indices) conversation[replaceIndex] = response
                 else conversation.add(response)
             } catch (error: Exception) {
-                requestError = error.message ?: "Не удалось получить ответ от AI. Проверь подключение к интернету."
+                pendingRetry = AiPendingRetry(history, replaceIndex)
+                requestError = if (error is java.io.IOException) {
+                    "Соединение оборвалось. Попробуй отправить ещё раз."
+                } else {
+                    error.message ?: "Не удалось получить ответ от AI. Попробуй ещё раз."
+                }
             } finally {
                 isSending = false
             }
@@ -2670,7 +2678,17 @@ private fun AiChatScreen(chat: AiChatPreview?, notes: List<NotePreview>, onBack:
                 Text("AI готовит ответ…", color = MutedInk, fontSize = 13.sp, modifier = Modifier.padding(start = 4.dp, top = 2.dp))
             }
             requestError?.let { errorText ->
-                Text(errorText, color = NodaThemeState.resolve(Color(0xFFB96859)), fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(start = 4.dp, top = 2.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(errorText, color = NodaThemeState.resolve(Color(0xFFB96859)), fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.weight(1f))
+                    pendingRetry?.let { retry ->
+                        TextButton(onClick = { requestAnswer(retry.history, retry.replaceIndex) }) {
+                            Text("Повторить", color = NodaThemeState.resolve(Color(0xFFB96859)), fontSize = 13.sp)
+                        }
+                    }
+                }
             }
         }
         Row(
