@@ -111,6 +111,7 @@ import java.util.Date
 import kotlin.random.Random
 import java.util.Locale
 import java.util.TimeZone
+import kotlinx.coroutines.launch
 
 private val Paper get() = NodaThemeState.resolve(Color(0xFFF4E9DD))
 private val Ink get() = NodaThemeState.resolve(Color(0xFF332F2E))
@@ -149,7 +150,7 @@ private object NodaThemeState {
     }
 }
 
-private data class NotePreview(
+internal data class NotePreview(
     val collection: String,
     val title: String,
     val excerpt: String,
@@ -437,6 +438,7 @@ fun NotesScreen() {
                 if (showAiChat) {
                     AiChatScreen(
                         chat = activeAiChat,
+                        notes = allNotes,
                         onBack = { showAiChat = false; activeAiChat = null },
                         onNewChat = { activeAiChat = null },
                         modifier = Modifier.fillMaxSize()
@@ -2517,10 +2519,13 @@ private fun ChatFiltersScreen(
 }
 
 @Composable
-private fun AiChatScreen(chat: AiChatPreview?, onBack: () -> Unit, onNewChat: () -> Unit, modifier: Modifier = Modifier) {
+private fun AiChatScreen(chat: AiChatPreview?, notes: List<NotePreview>, onBack: () -> Unit, onNewChat: () -> Unit, modifier: Modifier = Modifier) {
     var message by remember { mutableStateOf("") }
     var showHelp by remember { mutableStateOf(false) }
+    var isSending by remember(chat) { mutableStateOf(false) }
+    var requestError by remember(chat) { mutableStateOf<String?>(null) }
     val context = LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
     val conversation = remember(chat) {
         mutableStateListOf<AiMessage>().apply {
             if (chat != null) {
@@ -2534,12 +2539,33 @@ private fun AiChatScreen(chat: AiChatPreview?, onBack: () -> Unit, onNewChat: ()
         "Найди заметки про дизайн",
         "Какие идеи можно объединить?"
     )
+    fun requestAnswer(history: List<AiMessage>, replaceIndex: Int? = null) {
+        if (isSending) return
+        isSending = true
+        requestError = null
+        val requestHistory = history.map { AiRequestMessage(if (it.fromUser) "user" else "assistant", it.text) }
+        val notesSnapshot = notes.toList()
+        scope.launch {
+            try {
+                val answer = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    AiChatRepository.reply(requestHistory, notesSnapshot)
+                }
+                val response = AiMessage(answer, false)
+                if (replaceIndex != null && replaceIndex in conversation.indices) conversation[replaceIndex] = response
+                else conversation.add(response)
+            } catch (error: Exception) {
+                requestError = error.message ?: "Не удалось получить ответ от AI. Проверь подключение к интернету."
+            } finally {
+                isSending = false
+            }
+        }
+    }
     fun submit(text: String) {
         val trimmed = text.trim()
-        if (trimmed.isEmpty()) return
+        if (trimmed.isEmpty() || isSending) return
         conversation.add(AiMessage(trimmed, true))
-        conversation.add(AiMessage("Посмотрю на твои заметки и помогу найти ответ. Здесь пока отображается пример ответа AI.", false))
         message = ""
+        requestAnswer(conversation.toList())
     }
     Column(
         modifier = modifier
@@ -2634,11 +2660,17 @@ private fun AiChatScreen(chat: AiChatPreview?, onBack: () -> Unit, onNewChat: ()
                                 conversation[index] = item.copy(reaction = if (item.reaction == -1) 0 else -1)
                             }
                             AiMessageAction(Icons.Filled.Refresh, "Перегенерировать") {
-                                conversation[index] = item.copy(text = "Вот ещё один вариант ответа по теме заметок.", reaction = 0)
+                                requestAnswer(conversation.take(index), replaceIndex = index)
                             }
                         }
                     }
                 }
+            }
+            if (isSending) {
+                Text("AI готовит ответ…", color = MutedInk, fontSize = 13.sp, modifier = Modifier.padding(start = 4.dp, top = 2.dp))
+            }
+            requestError?.let { errorText ->
+                Text(errorText, color = NodaThemeState.resolve(Color(0xFFB96859)), fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(start = 4.dp, top = 2.dp))
             }
         }
         Row(
@@ -2666,8 +2698,8 @@ private fun AiChatScreen(chat: AiChatPreview?, onBack: () -> Unit, onNewChat: ()
                 modifier = Modifier
                     .size(42.dp)
                     .clip(CircleShape)
-                    .background(SoftTerracotta)
-                    .clickable { submit(message) },
+                    .background(if (isSending) SoftTerracotta.copy(alpha = 0.45f) else SoftTerracotta)
+                    .clickable(enabled = !isSending) { submit(message) },
                 contentAlignment = Alignment.Center
             ) {
                 Icon(Icons.Filled.ArrowUpward, contentDescription = "Отправить", tint = NodaThemeState.resolve(Color(0xFFE8C9BF)), modifier = Modifier.size(20.dp))
