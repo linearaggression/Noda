@@ -190,8 +190,20 @@ internal data class NotePreview(
     val daysAgo: Int = 0,
     val relatedTitles: Set<String> = emptySet(),
     val imageUri: String? = null,
-    val collectionNames: Set<String> = setOf(collection)
+    val collectionNames: Set<String> = setOf(collection),
+    val id: String = java.util.UUID.randomUUID().toString()
 )
+
+private fun pluralRu(count: Int, one: String, few: String, many: String): String {
+    val mod100 = kotlin.math.abs(count) % 100
+    val mod10 = mod100 % 10
+    return when {
+        mod100 in 11..19 -> many
+        mod10 == 1 -> one
+        mod10 in 2..4 -> few
+        else -> many
+    }
+}
 
 private const val NODA_LOCAL_PREFS = "noda_local_data"
 private const val PREF_USER_NOTES = "user_notes"
@@ -206,6 +218,7 @@ private const val PREF_ACCENT_CHOICE = "accent_choice"
 private const val PREF_PROFILE_NAME = "profile_name"
 
 private fun NotePreview.toJson(): JSONObject = JSONObject().apply {
+    put("id", id)
     put("collection", collection)
     put("title", title)
     put("excerpt", excerpt)
@@ -228,7 +241,8 @@ private fun noteFromJson(json: JSONObject): NotePreview = NotePreview(
     imageUri = json.optString("imageUri").takeUnless { it.isBlank() || it == "null" },
     collectionNames = json.optJSONArray("collectionNames").toStringSet().ifEmpty {
         setOf(json.optString("collection", "Личное"))
-    }
+    },
+    id = json.optString("id").ifBlank { java.util.UUID.randomUUID().toString() }
 )
 
 private fun JSONArray?.toStringSet(): Set<String> = buildSet {
@@ -402,13 +416,13 @@ fun NotesScreen() {
         }
     }
     var openedCollection by remember { mutableStateOf<CreatedCollection?>(null) }
-    var creationDraftTitle by remember { mutableStateOf<String?>(null) }
+    var creationDraftId by remember { mutableStateOf<String?>(null) }
     val replacedPreviewTitles = remember(localPrefs) {
         androidx.compose.runtime.mutableStateListOf<String>().apply {
             addAll(localPrefs.getStringSet(PREF_REPLACED_PREVIEWS, emptySet()).orEmpty())
         }
     }
-    var openedNote by remember { mutableStateOf<NotePreview?>(null) }
+    var openedNoteId by remember { mutableStateOf<String?>(null) }
     var showAiChat by remember { mutableStateOf(false) }
     var activeAiChat by remember { mutableStateOf<AiChatPreview?>(null) }
     var aiChatSession by remember { mutableStateOf(0) }
@@ -498,8 +512,9 @@ fun NotesScreen() {
                 (selectedEndDate == null || noteDate < selectedEndDate!! + MILLIS_PER_DAY)
             matchesCollection && matchesImageFilter && matchesDate
         }
-        if (sortNewestFirst) filtered else filtered.reversed()
+        if (sortNewestFirst) filtered.sortedBy { it.daysAgo } else filtered.sortedByDescending { it.daysAgo }
     }
+    val openedNote = allNotes.find { it.id == openedNoteId }
 
     val visibleNotes = if (query.isBlank()) notes else rankedSearchNotes ?: notes.filter {
         it.title.contains(query, ignoreCase = true) || it.excerpt.contains(query, ignoreCase = true)
@@ -554,9 +569,9 @@ fun NotesScreen() {
     ) {
         when {
             showFilters -> showFilters = false
-            showNoteEditor -> { showNoteEditor = false; creationDraftTitle = null }
+            showNoteEditor -> { showNoteEditor = false; creationDraftId = null }
             showCollectionEditor -> showCollectionEditor = false
-            openedNote != null -> openedNote = null
+            openedNote != null -> openedNoteId = null
             openedCollection != null -> openedCollection = null
             selectedTab == "AI" && showAiChat -> { showAiChat = false; activeAiChat = null }
             selectedTab == "Настройки" && settingsPage != null -> settingsPage = null
@@ -585,7 +600,7 @@ fun NotesScreen() {
                     collection = collection,
                     notes = allNotes.filter { collection.name in it.collectionNames },
                     onBack = { openedCollection = null },
-                    onOpenNote = { openedNote = it },
+                    onOpenNote = { openedNoteId = it.id },
                     onEdit = { showCollectionEditor = true },
                     onDelete = {
                         val deletedName = collection.name
@@ -598,7 +613,7 @@ fun NotesScreen() {
                                     collection = if (note.collection == deletedName) names.firstOrNull() ?: "Личное" else note.collection,
                                     collectionNames = names
                                 )
-                                val existingIndex = userNotes.indexOfFirst { it.title == note.title }
+                                val existingIndex = userNotes.indexOfFirst { it.id == note.id }
                                 if (existingIndex >= 0) userNotes[existingIndex] = updated
                                 else {
                                     replacedPreviewTitles.add(note.title)
@@ -764,14 +779,14 @@ fun NotesScreen() {
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        gridItems(visibleNotes) { note -> NoteCard(note, columns = notesColumns, onClick = { openedNote = note }) }
+                        gridItems(visibleNotes) { note -> NoteCard(note, columns = notesColumns, onClick = { openedNoteId = note.id }) }
                     }
                 } else LazyColumn(
                     modifier = Modifier.weight(1f),
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(start = horizontal, end = horizontal, top = 0.dp, bottom = 92.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
-                    items(visibleNotes) { note -> NoteCard(note, onClick = { openedNote = note }) }
+                    items(visibleNotes) { note -> NoteCard(note, onClick = { openedNoteId = note.id }) }
                     if (visibleNotes.isEmpty()) item {
                         Column(
                             modifier = Modifier.fillParentMaxSize().padding(bottom = 80.dp),
@@ -861,12 +876,14 @@ fun NotesScreen() {
             AlertDialog(
                 onDismissRequest = { showClearDataDialog = false },
                 title = { Text("Очистить локальные данные?", color = Ink) },
-                text = { Text("Будут удалены созданные и импортированные заметки.", color = MutedInk) },
+                text = { Text("Будут удалены все заметки и созданные коллекции.", color = MutedInk) },
                 confirmButton = {
                     TextButton(onClick = {
                         userNotes.clear()
+                        createdCollections.clear()
+                        deletedCollectionNames.clear()
                         showClearDataDialog = false
-                        dataMessage = "Локальные заметки удалены"
+                        dataMessage = "Локальные данные очищены"
                     }) { Text("Очистить", color = NodaThemeState.resolve(Color(0xFFB96859))) }
                 },
                 dismissButton = { TextButton(onClick = { showClearDataDialog = false }) { Text("Отмена", color = Ink) } },
@@ -876,13 +893,16 @@ fun NotesScreen() {
         if (showNoteEditor) {
             NoteEditorScreen(
                 collections = collections,
-                availableNotes = allNotes,
+                availableNotes = allNotes.filterNot { it.id == creationDraftId },
                 initialNote = null,
-                onBack = { showNoteEditor = false; creationDraftTitle = null },
+                onBack = { showNoteEditor = false; creationDraftId = null },
                 onSave = { saved ->
-                    creationDraftTitle?.let { previous -> userNotes.removeAll { it.title == previous } }
-                    creationDraftTitle = saved.title
-                    userNotes.add(0, saved)
+                    val targetId = creationDraftId ?: saved.id
+                    val normalized = saved.copy(id = targetId)
+                    creationDraftId = targetId
+                    val existingIndex = userNotes.indexOfFirst { it.id == targetId }
+                    if (existingIndex >= 0) userNotes[existingIndex] = normalized
+                    else userNotes.add(0, normalized)
                 }
             )
         }
@@ -905,7 +925,7 @@ fun NotesScreen() {
                                     collection = if (note.collection !in names) names.firstOrNull() ?: "Личное" else note.collection,
                                     collectionNames = names
                                 )
-                                val existingIndex = userNotes.indexOfFirst { it.title == note.title }
+                                val existingIndex = userNotes.indexOfFirst { it.id == note.id }
                                 if (existingIndex >= 0) userNotes[existingIndex] = updated
                                 else {
                                     replacedPreviewTitles.add(note.title)
@@ -923,20 +943,23 @@ fun NotesScreen() {
             )
         }
         openedNote?.let { note ->
-            NoteViewScreen(note, allNotes.filter { it.title in note.relatedTitles }.ifEmpty { allNotes.filter { it.title != note.title }.take(2) },
+            NoteViewScreen(
+                note = note,
+                relatedNotes = allNotes.filter { it.id != note.id && it.title in note.relatedTitles },
                 collections = collections,
-                availableNotes = allNotes.filterNot { it.title == note.title },
-                onBack = { openedNote = null },
-                onOpenNote = { openedNote = it },
+                availableNotes = allNotes.filterNot { it.id == note.id },
+                onBack = { openedNoteId = null },
+                onOpenNote = { openedNoteId = it.id },
                 onDelete = { deleted ->
-                    userNotes.removeAll { it.title == deleted.title || it.title == note.title }
-                    openedNote = null
+                    userNotes.removeAll { it.id == deleted.id }
+                    openedNoteId = null
                 },
-                onSave = { sourceTitle, previousTitle, saved ->
-                    replacedPreviewTitles.add(sourceTitle)
-                    userNotes.removeAll { it.title == previousTitle }
-                    userNotes.add(0, saved)
-                })
+                onSave = { saved ->
+                    val existingIndex = userNotes.indexOfFirst { it.id == saved.id }
+                    if (existingIndex >= 0) userNotes[existingIndex] = saved
+                    else userNotes.add(0, saved)
+                }
+            )
         }
     }
     }
@@ -966,8 +989,9 @@ private fun NoteEditorScreen(
             imageUri = uri.toString()
         }
     }
+    val draftId = remember(initialNote?.id) { initialNote?.id ?: java.util.UUID.randomUUID().toString() }
     LaunchedEffect(title, body, selectedCollections, selectedLinks, hasImage, imageUri) {
-        if (title.isNotBlank() || body.isNotBlank() || initialNote != null) onSave(NotePreview(
+        if (title.isNotBlank() || body.isNotBlank() || hasImage || initialNote != null) onSave(NotePreview(
             selectedCollections.firstOrNull() ?: "Личное",
             title.ifBlank { "Без названия" },
             body,
@@ -976,7 +1000,8 @@ private fun NoteEditorScreen(
             initialNote?.daysAgo ?: 0,
             selectedLinks,
             imageUri,
-            selectedCollections.ifEmpty { setOf("Личное") }
+            selectedCollections.ifEmpty { setOf("Личное") },
+            id = draftId
         ))
     }
 
@@ -1031,7 +1056,7 @@ private fun NoteEditorScreen(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(now, color = NodaThemeState.resolve(Color(0xFF75645A)), fontSize = 11.sp)
                         if (body.isNotEmpty()) {
-                            Text("   ${body.length} символов", color = NodaThemeState.resolve(Color(0xFF75645A)), fontSize = 11.sp)
+                            Text("   ${body.length} ${pluralRu(body.length, "символ", "символа", "символов")}", color = NodaThemeState.resolve(Color(0xFF75645A)), fontSize = 11.sp)
                         }
                     }
                     Spacer(Modifier.height(16.dp))
@@ -1052,6 +1077,17 @@ private fun NoteEditorScreen(
                     Spacer(Modifier.height(12.dp))
                     Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
                         EditorPhotoButton { photoPicker.launch(arrayOf("image/*")) }
+                    }
+                    if (hasImage) {
+                        Spacer(Modifier.height(14.dp))
+                        NoteImagePreview(
+                            imageUri = imageUri,
+                            editable = true,
+                            onRemove = {
+                                hasImage = false
+                                imageUri = null
+                            }
+                        )
                     }
                 }
 
@@ -1626,6 +1662,45 @@ private fun NoteCard(note: NotePreview, columns: Int = 1, onClick: () -> Unit) {
 }
 
 @Composable
+private fun NoteImagePreview(
+    imageUri: String?,
+    editable: Boolean = false,
+    onRemove: () -> Unit = {}
+) {
+    val context = LocalContext.current
+    val bitmap = remember(imageUri) {
+        imageUri?.let { uri ->
+            runCatching { context.contentResolver.openInputStream(Uri.parse(uri))?.use { BitmapFactory.decodeStream(it)?.asImageBitmap() } }.getOrNull()
+        }
+    }
+    Box(
+        modifier = Modifier.fillMaxWidth().height(190.dp).clip(RoundedCornerShape(20.dp))
+            .background(NodaThemeState.resolve(Color(0xFFE7D7C6))),
+        contentAlignment = Alignment.Center
+    ) {
+        if (bitmap != null) {
+            Image(bitmap, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+        } else {
+            IconMark(IconKind.Photo, NodaThemeState.resolve(Color(0xFF9C8474)), Modifier.size(42.dp))
+        }
+        if (editable) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(10.dp)
+                    .size(32.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xB31B1816))
+                    .clickable(onClick = onRemove),
+                contentAlignment = Alignment.Center
+            ) {
+                Text("×", color = Color.White, fontSize = 18.sp, lineHeight = 18.sp)
+            }
+        }
+    }
+}
+
+@Composable
 private fun NoteViewScreen(
     note: NotePreview,
     relatedNotes: List<NotePreview>,
@@ -1634,19 +1709,17 @@ private fun NoteViewScreen(
     onBack: () -> Unit,
     onOpenNote: (NotePreview) -> Unit,
     onDelete: (NotePreview) -> Unit,
-    onSave: (String, String, NotePreview) -> Unit
+    onSave: (NotePreview) -> Unit
 ) {
-    var isEditing by remember(note.title) { mutableStateOf(false) }
-    var title by remember(note.title) { mutableStateOf(note.title) }
-    var body by remember(note.title) { mutableStateOf(note.excerpt) }
-    var selectedCollections by remember(note.title) { mutableStateOf(note.collectionNames) }
-    var selectedLinks by remember(note.title) { mutableStateOf(note.relatedTitles) }
-    var hasImage by remember(note.title) { mutableStateOf(note.hasImage) }
-    var imageUri by remember(note.title) { mutableStateOf(note.imageUri) }
+    var isEditing by remember(note.id) { mutableStateOf(false) }
+    var title by remember(note.id) { mutableStateOf(note.title) }
+    var body by remember(note.id) { mutableStateOf(note.excerpt) }
+    var selectedCollections by remember(note.id) { mutableStateOf(note.collectionNames) }
+    var selectedLinks by remember(note.id) { mutableStateOf(note.relatedTitles) }
+    var hasImage by remember(note.id) { mutableStateOf(note.hasImage) }
+    var imageUri by remember(note.id) { mutableStateOf(note.imageUri) }
     var dialog by remember { mutableStateOf<String?>(null) }
     var showActions by remember { mutableStateOf(false) }
-    var lastSavedTitle by remember(note.title) { mutableStateOf(note.title) }
-    var hasEdited by remember(note.title) { mutableStateOf(false) }
     val context = LocalContext.current
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -1657,22 +1730,28 @@ private fun NoteViewScreen(
     }
     LaunchedEffect(isEditing, title, body, selectedCollections, selectedLinks, hasImage, imageUri) {
         if (isEditing) {
-            val edited = NotePreview(
-                selectedCollections.firstOrNull() ?: "Личное", title.ifBlank { "Без названия" }, body,
-                note.date, hasImage, note.daysAgo, selectedLinks, imageUri,
-                selectedCollections.ifEmpty { setOf("Личное") }
+            onSave(
+                NotePreview(
+                    collection = selectedCollections.firstOrNull() ?: "Личное",
+                    title = title.ifBlank { "Без названия" },
+                    excerpt = body,
+                    date = note.date,
+                    hasImage = hasImage,
+                    daysAgo = note.daysAgo,
+                    relatedTitles = selectedLinks,
+                    imageUri = imageUri,
+                    collectionNames = selectedCollections.ifEmpty { setOf("Личное") },
+                    id = note.id
+                )
             )
-            val previousTitle = lastSavedTitle
-            lastSavedTitle = edited.title
-            onSave(note.title, previousTitle, edited)
         }
     }
-    val date = remember(note) {
+    val date = remember(note.daysAgo) {
         val daysAgo = note.daysAgo
         when (daysAgo) {
             0 -> "Сегодня"
             1 -> "Вчера"
-            else -> "$daysAgo дней назад"
+            else -> "$daysAgo ${pluralRu(daysAgo, "день", "дня", "дней")} назад"
         }
     }
     BackHandler(enabled = showActions) { showActions = false }
@@ -1702,17 +1781,22 @@ private fun NoteViewScreen(
                                 when (index) {
                                     0 -> {
                                         if (isEditing) {
-                                            val saved = NotePreview(
-                                                selectedCollections.firstOrNull() ?: "Личное",
-                                                title.ifBlank { "Без названия" }, body, note.date, hasImage,
-                                                note.daysAgo, selectedLinks, imageUri,
-                                                selectedCollections.ifEmpty { setOf("Личное") }
+                                            onSave(
+                                                NotePreview(
+                                                    collection = selectedCollections.firstOrNull() ?: "Личное",
+                                                    title = title.ifBlank { "Без названия" },
+                                                    excerpt = body,
+                                                    date = note.date,
+                                                    hasImage = hasImage,
+                                                    daysAgo = note.daysAgo,
+                                                    relatedTitles = selectedLinks,
+                                                    imageUri = imageUri,
+                                                    collectionNames = selectedCollections.ifEmpty { setOf("Личное") },
+                                                    id = note.id
+                                                )
                                             )
-                                            onSave(note.title, lastSavedTitle, saved)
-                                            lastSavedTitle = saved.title
                                         }
                                         isEditing = !isEditing
-                                        hasEdited = true
                                     }
                                     1 -> showActions = true
                                 }
@@ -1736,7 +1820,7 @@ private fun NoteViewScreen(
                 Spacer(Modifier.height(12.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(date, color = MutedInk, fontSize = 14.sp)
-                    if (isEditing && body.isNotEmpty()) Text("   ${body.length} символов", color = NodaThemeState.resolve(Color(0xFF75645A)), fontSize = 11.sp)
+                    if (isEditing && body.isNotEmpty()) Text("   ${body.length} ${pluralRu(body.length, "символ", "символа", "символов")}", color = NodaThemeState.resolve(Color(0xFF75645A)), fontSize = 11.sp)
                 }
                 Spacer(Modifier.height(24.dp))
                 BasicTextField(
@@ -1753,21 +1837,14 @@ private fun NoteViewScreen(
                 }
                 if (hasImage) {
                     Spacer(Modifier.height(24.dp))
-                    val context = LocalContext.current
-                    val bitmap = remember(imageUri) {
-                        imageUri?.let { uri ->
-                            runCatching { context.contentResolver.openInputStream(Uri.parse(uri))?.use { BitmapFactory.decodeStream(it)?.asImageBitmap() } }.getOrNull()
+                    NoteImagePreview(
+                        imageUri = imageUri,
+                        editable = isEditing,
+                        onRemove = {
+                            hasImage = false
+                            imageUri = null
                         }
-                    }
-                    Box(
-                        modifier = Modifier.fillMaxWidth().height(190.dp).clip(RoundedCornerShape(20.dp))
-                            .background(NodaThemeState.resolve(Color(0xFFE7D7C6))),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (bitmap != null) {
-                            Image(bitmap, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
-                        } else IconMark(IconKind.Photo, NodaThemeState.resolve(Color(0xFF9C8474)), Modifier.size(42.dp))
-                    }
+                    )
                 }
                 Spacer(Modifier.height(30.dp))
                 if (isEditing) EditorSectionHeader("В коллекциях", "+ Добавить") { dialog = "collections" }
@@ -1980,7 +2057,8 @@ private fun CollectionEditorScreen(
                         modifier = Modifier.fillMaxWidth()
                     )
                     Spacer(Modifier.height(6.dp))
-                    Text("$date · ${title.length + description.length} символов", color = NodaThemeState.resolve(Color(0xFF8C796D)), fontSize = 11.sp)
+                    val totalChars = title.length + description.length
+                    Text("$date · $totalChars ${pluralRu(totalChars, "символ", "символа", "символов")}", color = NodaThemeState.resolve(Color(0xFF8C796D)), fontSize = 11.sp)
                     Spacer(Modifier.height(16.dp))
                     BasicTextField(
                         value = description, onValueChange = { description = it },
@@ -2493,7 +2571,7 @@ private fun CollectionCard(
         Column(Modifier.align(Alignment.BottomStart).padding(horizontal = 16.dp, vertical = 14.dp)) {
             Text(name, color = Ink, fontSize = 25.sp, lineHeight = 29.sp, fontFamily = FontFamily.Serif, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.height(3.dp))
-            Text("$noteCount ${if (noteCount == 1) "заметка" else if (noteCount in 2..4) "заметки" else "заметок"}", color = NodaThemeState.resolve(Color(0xFF76675D)), fontSize = 13.sp)
+            Text("$noteCount ${pluralRu(noteCount, "заметка", "заметки", "заметок")}", color = NodaThemeState.resolve(Color(0xFF76675D)), fontSize = 13.sp)
         }
     }
 }
@@ -3154,7 +3232,7 @@ private fun AiChatCard(chat: AiChatPreview, onOpen: () -> Unit, onRename: () -> 
                 overflow = TextOverflow.Ellipsis
             )
             Spacer(Modifier.height(6.dp))
-            Text("${chat.date} · ${chat.messages} сообщений", color = MutedInk, fontSize = 13.sp)
+            Text("${chat.date} · ${chat.messages} ${pluralRu(chat.messages, "сообщение", "сообщения", "сообщений")}", color = MutedInk, fontSize = 13.sp)
         }
         Box {
             Box(
