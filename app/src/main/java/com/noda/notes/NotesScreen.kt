@@ -39,7 +39,6 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.ContentCopy
@@ -53,9 +52,13 @@ import androidx.compose.material.icons.filled.ThumbDown
 import androidx.compose.material.icons.filled.ThumbUp
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.material3.Icon
 import androidx.compose.foundation.Image
 import androidx.compose.ui.graphics.asImageBitmap
@@ -393,8 +396,22 @@ fun NotesScreen() {
     var textScale by remember { mutableStateOf(1f) }
     var accentChoice by remember { mutableStateOf("Терракотовый") }
     val configuration = LocalConfiguration.current
-    NodaThemeState.darkMode = themeChoice == "Тёмная" ||
+    val isDarkMode = themeChoice == "Тёмная" ||
         (themeChoice == "Системная" && (configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES)
+    NodaThemeState.darkMode = isDarkMode
+    LaunchedEffect(isDarkMode) {
+        (context as? ComponentActivity)?.enableEdgeToEdge(
+            statusBarStyle = if (isDarkMode) {
+                SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+            } else {
+                SystemBarStyle.light(
+                    android.graphics.Color.TRANSPARENT,
+                    android.graphics.Color.TRANSPARENT
+                )
+            },
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        )
+    }
     var noteRemindersEnabled by remember { mutableStateOf(true) }
     var aiNotificationsEnabled by remember { mutableStateOf(false) }
     var showClearDataDialog by remember { mutableStateOf(false) }
@@ -498,6 +515,23 @@ fun NotesScreen() {
             .putStringSet(PREF_REPLACED_PREVIEWS, replacedPreviewTitles.toSet())
             .putStringSet(PREF_DELETED_COLLECTIONS, deletedCollectionNames.toSet())
             .apply()
+    }
+
+    BackHandler(
+        enabled = showFilters || showNoteEditor || showCollectionEditor || openedNote != null ||
+            openedCollection != null || (selectedTab == "AI" && showAiChat) ||
+            (selectedTab == "Настройки" && settingsPage != null) || selectedTab != "Заметки"
+    ) {
+        when {
+            showFilters -> showFilters = false
+            showNoteEditor -> { showNoteEditor = false; creationDraftTitle = null }
+            showCollectionEditor -> showCollectionEditor = false
+            openedNote != null -> openedNote = null
+            openedCollection != null -> openedCollection = null
+            selectedTab == "AI" && showAiChat -> { showAiChat = false; activeAiChat = null }
+            selectedTab == "Настройки" && settingsPage != null -> settingsPage = null
+            selectedTab != "Заметки" -> selectedTab = "Заметки"
+        }
     }
 
     BoxWithConstraints(
@@ -899,7 +933,7 @@ private fun NoteEditorScreen(
 
     Box(modifier = Modifier.fillMaxSize().background(Paper)) {
         BackgroundArt()
-        Column(modifier = Modifier.fillMaxSize()) {
+        Column(modifier = Modifier.fillMaxSize().imePadding()) {
             Row(
                 modifier = Modifier.fillMaxWidth()
                     .padding(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding())
@@ -1086,9 +1120,42 @@ private fun EditorChips(values: List<String>, onRemove: (String) -> Unit) {
 }
 
 @Composable
-private fun NoteCollectionChips(values: List<String>, onRemove: (String) -> Unit) {
+private fun FlowChipRow(
+    gap: androidx.compose.ui.unit.Dp = 8.dp,
+    content: @Composable () -> Unit
+) {
     Layout(
-        content = {
+        content = content,
+        measurePolicy = { measurables, constraints ->
+            val gapPx = gap.roundToPx()
+            val placeables = measurables.map { it.measure(constraints.copy(minWidth = 0, minHeight = 0)) }
+            val positions = mutableListOf<Pair<Int, Int>>()
+            var x = 0
+            var y = 0
+            var rowHeight = 0
+            placeables.forEach { placeable ->
+                if (x > 0 && x + placeable.width > constraints.maxWidth) {
+                    x = 0
+                    y += rowHeight + gapPx
+                    rowHeight = 0
+                }
+                positions += x to y
+                x += placeable.width + gapPx
+                rowHeight = maxOf(rowHeight, placeable.height)
+            }
+            val height = if (placeables.isEmpty()) 0 else y + rowHeight
+            layout(constraints.maxWidth, height) {
+                placeables.forEachIndexed { index, placeable ->
+                    placeable.placeRelative(positions[index].first, positions[index].second)
+                }
+            }
+        }
+    )
+}
+
+@Composable
+private fun NoteCollectionChips(values: List<String>, onRemove: (String) -> Unit) {
+    FlowChipRow(gap = 7.dp) {
         values.forEach { value ->
             Text(
                 "$value  ×",
@@ -1104,32 +1171,7 @@ private fun NoteCollectionChips(values: List<String>, onRemove: (String) -> Unit
                 overflow = TextOverflow.Ellipsis
             )
         }
-        },
-        measurePolicy = { measurables, constraints ->
-            val gap = 7.dp.roundToPx()
-            val placeables = measurables.map { it.measure(constraints.copy(minWidth = 0, minHeight = 0)) }
-            val positions = mutableListOf<Pair<Int, Int>>()
-            var x = 0
-            var y = 0
-            var rowHeight = 0
-            placeables.forEach { placeable ->
-                if (x > 0 && x + placeable.width > constraints.maxWidth) {
-                    x = 0
-                    y += rowHeight + gap
-                    rowHeight = 0
-                }
-                positions += x to y
-                x += placeable.width + gap
-                rowHeight = maxOf(rowHeight, placeable.height)
-            }
-            val height = if (placeables.isEmpty()) 0 else y + rowHeight
-            layout(constraints.maxWidth, height) {
-                placeables.forEachIndexed { index, placeable ->
-                    placeable.placeRelative(positions[index].first, positions[index].second)
-                }
-            }
-        }
-    )
+    }
 }
 
 @Composable
@@ -1138,7 +1180,10 @@ private fun ChoiceDialog(title: String, choices: List<String>, selected: Set<Str
         onDismissRequest = onDismiss,
         title = { Text(title, color = Ink) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                modifier = Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 choices.forEach { choice ->
                     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable {
                         onChange(if (choice in selected) selected - choice else selected + choice)
@@ -1360,7 +1405,12 @@ private fun FiltersScreen(
                 .clickable(onClick = onApply),
             contentAlignment = Alignment.Center
         ) {
-            Text("Показать заметки", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+            Text(
+                "Показать заметки",
+                color = if (NodaThemeState.darkMode) Color(0xFF231F1D) else Color.White,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Medium
+            )
         }
 
         if (showDatePicker) {
@@ -1377,7 +1427,7 @@ private fun FiltersScreen(
                 navigationContentColor = Ink,
                 dayContentColor = Ink,
                 selectedDayContainerColor = NodaThemeState.resolve(Color(0xFF373331)),
-                selectedDayContentColor = Color.White,
+                selectedDayContentColor = if (NodaThemeState.darkMode) Color(0xFF231F1D) else Color.White,
                 dayInSelectionRangeContainerColor = NodaThemeState.resolve(Color(0xFFE8E1D9)),
                 dayInSelectionRangeContentColor = Ink,
                 todayDateBorderColor = NodaThemeState.resolve(Color(0xFF8A7568)),
@@ -1448,7 +1498,12 @@ private fun SelectionMark(selected: Boolean) {
             ),
         contentAlignment = Alignment.Center
     ) {
-        if (selected) Text("✓", color = Color.White, fontSize = 13.sp, lineHeight = 14.sp)
+        if (selected) Text(
+            "✓",
+            color = if (NodaThemeState.darkMode) Color(0xFF231F1D) else Color.White,
+            fontSize = 13.sp,
+            lineHeight = 14.sp
+        )
     }
 }
 
@@ -1565,9 +1620,10 @@ private fun NoteViewScreen(
             else -> "$daysAgo дней назад"
         }
     }
+    BackHandler(enabled = showActions) { showActions = false }
     Box(modifier = Modifier.fillMaxSize().background(Paper)) {
         BackgroundArt()
-        Column(modifier = Modifier.fillMaxSize()) {
+        Column(modifier = Modifier.fillMaxSize().imePadding()) {
             Row(
                 modifier = Modifier.fillMaxWidth()
                     .padding(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding())
@@ -1583,13 +1639,13 @@ private fun NoteViewScreen(
                     Text("  Заметки", color = SoftTerracotta, fontSize = 14.sp)
                 }
                 Spacer(Modifier.weight(1f))
-                listOf(Icons.Filled.AutoAwesome, if (isEditing) Icons.AutoMirrored.Filled.MenuBook else Icons.Filled.Edit, Icons.Filled.MoreHoriz).forEachIndexed { index, icon ->
+                listOf(if (isEditing) Icons.AutoMirrored.Filled.MenuBook else Icons.Filled.Edit, Icons.Filled.MoreHoriz).forEachIndexed { index, icon ->
                     Box(
                         modifier = Modifier.padding(start = 8.dp).size(42.dp).clip(CircleShape)
                             .background(NodaThemeState.resolve(Color(0xFFFFFBF7))).border(1.dp, CardBorder, CircleShape)
                             .clickable {
                                 when (index) {
-                                    1 -> {
+                                    0 -> {
                                         if (isEditing) {
                                             val saved = NotePreview(
                                                 selectedCollections.firstOrNull() ?: "Личное",
@@ -1603,7 +1659,7 @@ private fun NoteViewScreen(
                                         isEditing = !isEditing
                                         hasEdited = true
                                     }
-                                    2 -> showActions = true
+                                    1 -> showActions = true
                                 }
                             },
                         contentAlignment = Alignment.Center
@@ -1665,7 +1721,7 @@ private fun NoteViewScreen(
                 if (isEditing) {
                     if (selectedCollections.isNotEmpty()) NoteCollectionChips(selectedCollections.toList()) { selectedCollections -= it }
                     else Text("Пока нет выбранных коллекций", modifier = Modifier.fillMaxWidth(), color = NodaThemeState.resolve(Color(0xFFA48F80)), fontSize = 12.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                } else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                } else FlowChipRow(gap = 8.dp) {
                     selectedCollections.forEach { CollectionPill(it) }
                 }
                 if (isEditing || selectedLinks.isNotEmpty() || relatedNotes.isNotEmpty()) {
@@ -1808,9 +1864,18 @@ private fun CollectionPill(label: String) {
 }
 
 private val collectionPalette = listOf(
-    NodaThemeState.resolve(Color(0xFFEBD6C8)), NodaThemeState.resolve(Color(0xFFE9E6D0)), NodaThemeState.resolve(Color(0xFFD4E3DF)),
-    NodaThemeState.resolve(Color(0xFFE2DAE8)), NodaThemeState.resolve(Color(0xFFD8E5D9)), NodaThemeState.resolve(Color(0xFFE8D9C9)), NodaThemeState.resolve(Color(0xFFD7E1EC))
+    Color(0xFFEBD6C8), Color(0xFFE9E6D0), Color(0xFFD4E3DF),
+    Color(0xFFE2DAE8), Color(0xFFD8E5D9), Color(0xFFE8D9C9), Color(0xFFD7E1EC)
 )
+
+private fun resolveCollectionColor(color: Color): Color {
+    if (!NodaThemeState.darkMode) return color
+    val hsv = FloatArray(3)
+    android.graphics.Color.colorToHSV(color.toArgb(), hsv)
+    val darkValue = (hsv[2] * 0.34f).coerceIn(0.20f, 0.34f)
+    val darkSaturation = (hsv[1] * 1.25f).coerceIn(0.10f, 0.45f)
+    return Color.hsv(hsv[0], darkSaturation, darkValue, color.alpha)
+}
 
 private data class CreatedCollection(
     val name: String,
@@ -1838,7 +1903,7 @@ private fun CollectionEditorScreen(
 
     Box(Modifier.fillMaxSize().background(Paper)) {
         BackgroundArt()
-        Column(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().imePadding()) {
             Row(
                 Modifier.fillMaxWidth()
                     .padding(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding())
@@ -1875,7 +1940,8 @@ private fun CollectionEditorScreen(
                 Spacer(Modifier.height(12.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     collectionPalette.forEach { color ->
-                        Box(Modifier.size(39.dp).clip(CircleShape).background(color)
+                        val displayColor = resolveCollectionColor(color)
+                        Box(Modifier.size(39.dp).clip(CircleShape).background(displayColor)
                             .border(if (color == selectedColor) 2.dp else 1.dp, if (color == selectedColor) NodaThemeState.resolve(Color(0xFFB96859)) else CardBorder, CircleShape)
                             .clickable { selectedColor = color }, contentAlignment = Alignment.Center) {
                             if (color == selectedColor) Canvas(Modifier.size(13.dp)) {
@@ -2092,6 +2158,8 @@ private fun CollectionViewScreen(
 ) {
     var showActions by remember { mutableStateOf(false) }
     val context = LocalContext.current
+    val displayColor = resolveCollectionColor(collection.color)
+    BackHandler(enabled = showActions) { showActions = false }
     Column(Modifier.fillMaxSize()) {
         Row(
             Modifier.fillMaxWidth()
@@ -2116,10 +2184,10 @@ private fun CollectionViewScreen(
             item {
                 Column(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(25.dp))
-                        .background(collection.color).border(1.dp, collection.color.copy(alpha = .8f), RoundedCornerShape(25.dp))
+                        .background(displayColor).border(1.dp, displayColor.copy(alpha = .8f), RoundedCornerShape(25.dp))
                 ) {
                     Canvas(Modifier.fillMaxWidth().height(190.dp).padding(horizontal = 14.dp, vertical = 8.dp)) {
-                        drawCollectionPattern(collection.color, collection.patternSeed)
+                        drawCollectionPattern(displayColor, collection.patternSeed, NodaThemeState.darkMode)
                     }
                     Column(Modifier.padding(start = 20.dp, end = 20.dp, bottom = 18.dp)) {
                         Text("КОЛЛЕКЦИЯ", color = NodaThemeState.resolve(Color(0xFF71847C)), fontSize = 10.sp, letterSpacing = 1.5.sp)
@@ -2200,14 +2268,23 @@ private data class Quadruple<A, B, C, D>(val first: A, val second: B, val third:
 private fun stablePatternSeed(value: String): Int = value.hashCode() * 31 + 0x4E4F4441
 private fun Random.range(from: Float, until: Float): Float = from + (until - from) * nextFloat()
 
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawCollectionPattern(color: Color, seed: Int) {
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawCollectionPattern(color: Color, seed: Int, darkMode: Boolean = false) {
     val random = Random(seed)
-    val ink = Color(
-        red = (color.red * .59f).coerceIn(0f, 1f),
-        green = (color.green * .59f).coerceIn(0f, 1f),
-        blue = (color.blue * .59f).coerceIn(0f, 1f),
-        alpha = .3f
-    )
+    val ink = if (darkMode) {
+        Color(
+            red = (color.red + (1f - color.red) * 0.45f).coerceIn(0f, 1f),
+            green = (color.green + (1f - color.green) * 0.45f).coerceIn(0f, 1f),
+            blue = (color.blue + (1f - color.blue) * 0.45f).coerceIn(0f, 1f),
+            alpha = .28f
+        )
+    } else {
+        Color(
+            red = (color.red * .59f).coerceIn(0f, 1f),
+            green = (color.green * .59f).coerceIn(0f, 1f),
+            blue = (color.blue * .59f).coerceIn(0f, 1f),
+            alpha = .3f
+        )
+    }
     val w = size.width
     val h = size.height
     val center = Offset(w * random.range(.43f, .8f), h * random.range(.18f, .6f))
@@ -2351,12 +2428,13 @@ private fun CollectionCard(
     modifier: Modifier = Modifier,
     onClick: () -> Unit = {}
 ) {
+    val displayColor = resolveCollectionColor(color)
     Box(
-        modifier = modifier.height(140.dp).clip(RoundedCornerShape(24.dp)).background(color)
-            .border(1.dp, color.copy(alpha = .88f), RoundedCornerShape(24.dp))
+        modifier = modifier.height(140.dp).clip(RoundedCornerShape(24.dp)).background(displayColor)
+            .border(1.dp, displayColor.copy(alpha = .88f), RoundedCornerShape(24.dp))
             .clickable(onClick = onClick)
     ) {
-        Canvas(Modifier.fillMaxSize()) { drawCollectionPattern(color, patternSeed) }
+        Canvas(Modifier.fillMaxSize()) { drawCollectionPattern(displayColor, patternSeed, NodaThemeState.darkMode) }
         Column(Modifier.align(Alignment.BottomStart).padding(horizontal = 16.dp, vertical = 14.dp)) {
             Text(name, color = Ink, fontSize = 25.sp, lineHeight = 29.sp, fontFamily = FontFamily.Serif, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.height(3.dp))
@@ -2417,6 +2495,7 @@ private fun AiHomeScreen(onNewChat: () -> Unit, onOpenChat: (AiChatPreview) -> U
     var renameChat by remember { mutableStateOf<AiChatPreview?>(null) }
     var renameValue by remember { mutableStateOf("") }
     var deleteChat by remember { mutableStateOf<AiChatPreview?>(null) }
+    BackHandler(enabled = showFilters) { showFilters = false }
     val visibleChats = chats.filter { chat ->
         val chatDate = utcTodayStartMillis() - chat.daysAgo * MILLIS_PER_DAY
         val matchesDate = (selectedStartDate == null || chatDate >= selectedStartDate!!) &&
@@ -2432,6 +2511,7 @@ private fun AiHomeScreen(onNewChat: () -> Unit, onOpenChat: (AiChatPreview) -> U
     Column(
         modifier = modifier
             .padding(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding())
+            .imePadding()
     ) {
         Column(Modifier.padding(horizontal = 20.dp)) {
             Spacer(Modifier.height(20.dp))
@@ -2599,7 +2679,14 @@ private fun ChatFiltersScreen(
                 .height(54.dp).clip(RoundedCornerShape(16.dp)).background(NodaThemeState.resolve(Color(0xFF373331)))
                 .clickable(onClick = onApply),
             contentAlignment = Alignment.Center
-        ) { Text("Показать чаты", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Medium) }
+        ) {
+            Text(
+                "Показать чаты",
+                color = if (NodaThemeState.darkMode) Color(0xFF231F1D) else Color.White,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Medium
+            )
+        }
         if (showDatePicker) {
             val russianConfiguration = Configuration(LocalConfiguration.current).apply {
                 setLocale(Locale.forLanguageTag("ru"))
@@ -2614,7 +2701,7 @@ private fun ChatFiltersScreen(
                 navigationContentColor = Ink,
                 dayContentColor = Ink,
                 selectedDayContainerColor = NodaThemeState.resolve(Color(0xFF373331)),
-                selectedDayContentColor = Color.White,
+                selectedDayContentColor = if (NodaThemeState.darkMode) Color(0xFF231F1D) else Color.White,
                 dayInSelectionRangeContainerColor = NodaThemeState.resolve(Color(0xFFE8E1D9)),
                 dayInSelectionRangeContentColor = Ink,
                 todayDateBorderColor = NodaThemeState.resolve(Color(0xFF8A7568)),
@@ -2720,6 +2807,7 @@ private fun AiChatScreen(chat: AiChatPreview?, notes: List<NotePreview>, onBack:
     Column(
         modifier = modifier
             .padding(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding())
+            .imePadding()
     ) {
         Row(
             modifier = Modifier.fillMaxWidth().height(60.dp).padding(horizontal = 20.dp),
@@ -3116,7 +3204,9 @@ private fun SettingsScreen(
             }
         }
         Column(
-            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = horizontal).padding(bottom = 24.dp),
+            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = horizontal).padding(
+                bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + if (page == null) 84.dp else 24.dp
+            ),
             verticalArrangement = Arrangement.spacedBy(11.dp)
         ) {
             if (page == null) {
