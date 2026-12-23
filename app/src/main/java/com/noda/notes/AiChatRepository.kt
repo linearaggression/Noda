@@ -15,7 +15,7 @@ internal object AiChatRepository {
     fun reply(messages: List<AiRequestMessage>, notes: List<NotePreview>): String {
         val apiKey = BuildConfig.CLOUD_RU_API_KEY.trim()
         check(apiKey.isNotEmpty()) {
-            "Добавь cloudRuApiKey в ~/.gradle/gradle.properties, чтобы подключить AI."
+            "Добавь cloudRuApiKey в local.properties в корне проекта, чтобы подключить AI."
         }
 
         val notesContext = if (notes.isEmpty()) {
