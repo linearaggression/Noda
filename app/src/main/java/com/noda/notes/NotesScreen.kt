@@ -123,7 +123,7 @@ private val SoftTerracotta get() = NodaThemeState.resolve(Color(0xFFC98778))
 private val CardBorder get() = NodaThemeState.resolve(Color(0xFFE2D3C5))
 
 private object NodaThemeState {
-    @Volatile var darkMode: Boolean = false
+    var darkMode by mutableStateOf(false)
 
     fun resolve(color: Color): Color {
         if (!darkMode) return color
@@ -377,17 +377,19 @@ fun NotesScreen() {
     var openedNote by remember { mutableStateOf<NotePreview?>(null) }
     var showAiChat by remember { mutableStateOf(false) }
     var activeAiChat by remember { mutableStateOf<AiChatPreview?>(null) }
+    var aiChatSession by remember { mutableStateOf(0) }
     var query by remember { mutableStateOf("") }
     var rankedSearchNotes by remember { mutableStateOf<List<NotePreview>?>(null) }
     var semanticSearchStatus by remember { mutableStateOf<String?>(null) }
     var selectedTab by remember { mutableStateOf("Заметки") }
     var noteSortExpanded by remember { mutableStateOf(false) }
     var settingsPage by remember { mutableStateOf<String?>(null) }
-    var aiChatEnabled by remember { mutableStateOf(true) }
+    var aiSearchEnabled by remember { mutableStateOf(localPrefs.getBoolean("ai_search_enabled", true)) }
     var aiRelatedEnabled by remember { mutableStateOf(true) }
     var aiCollectionsEnabled by remember { mutableStateOf(true) }
     var notesColumns by remember { mutableStateOf(1) }
     var themeChoice by remember { mutableStateOf("Светлая") }
+    val openAccountSettings = { selectedTab = "Настройки"; settingsPage = "Аккаунт" }
     var textScale by remember { mutableStateOf(1f) }
     var accentChoice by remember { mutableStateOf("Терракотовый") }
     val configuration = LocalConfiguration.current
@@ -456,10 +458,17 @@ fun NotesScreen() {
         it.title.contains(query, ignoreCase = true) || it.excerpt.contains(query, ignoreCase = true)
     }
 
-    LaunchedEffect(query, allNotes, selectedCollections, onlyWithImages, selectedStartDate, selectedEndDate) {
+    LaunchedEffect(query, allNotes, selectedCollections, onlyWithImages, selectedStartDate, selectedEndDate, aiSearchEnabled) {
         rankedSearchNotes = null
         if (query.isBlank()) {
             semanticSearchStatus = null
+            return@LaunchedEffect
+        }
+        if (!aiSearchEnabled) {
+            semanticSearchStatus = null
+            rankedSearchNotes = notes.filter {
+                it.title.contains(query, ignoreCase = true) || it.excerpt.contains(query, ignoreCase = true)
+            }
             return@LaunchedEffect
         }
         delay(400)
@@ -535,6 +544,7 @@ fun NotesScreen() {
                     extraCollections = createdCollections.toList(),
                     deletedNames = deletedCollectionNames.toSet(),
                     onOpenCollection = { openedCollection = it },
+                    onAvatarClick = openAccountSettings,
                     modifier = Modifier.fillMaxSize()
                 )
             } else if (selectedTab == "AI") {
@@ -543,13 +553,15 @@ fun NotesScreen() {
                         chat = activeAiChat,
                         notes = allNotes,
                         onBack = { showAiChat = false; activeAiChat = null },
-                        onNewChat = { activeAiChat = null },
+                        onNewChat = { activeAiChat = null; aiChatSession++ },
+                        resetKey = aiChatSession,
                         modifier = Modifier.fillMaxSize()
                     )
                 } else {
                     AiHomeScreen(
-                        onNewChat = { activeAiChat = null; showAiChat = true },
+                        onNewChat = { activeAiChat = null; aiChatSession++; showAiChat = true },
                         onOpenChat = { activeAiChat = it; showAiChat = true },
+                        onAvatarClick = openAccountSettings,
                         modifier = Modifier.fillMaxSize()
                     )
                 }
@@ -558,8 +570,11 @@ fun NotesScreen() {
                     page = settingsPage,
                     onOpenPage = { settingsPage = it },
                     onBack = { settingsPage = null },
-                    aiChatEnabled = aiChatEnabled,
-                    onAiChatChange = { aiChatEnabled = it },
+                    aiSearchEnabled = aiSearchEnabled,
+                    onAiSearchChange = {
+                        aiSearchEnabled = it
+                        localPrefs.edit().putBoolean("ai_search_enabled", it).apply()
+                    },
                     aiRelatedEnabled = aiRelatedEnabled,
                     onAiRelatedChange = { aiRelatedEnabled = it },
                     aiCollectionsEnabled = aiCollectionsEnabled,
@@ -589,11 +604,12 @@ fun NotesScreen() {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .background(Paper)
                         .padding(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding())
                         .padding(horizontal = horizontal)
                 ) {
                     Spacer(Modifier.height(20.dp))
-                    MainScreenHeader("ЗАМЕТКИ")
+                    MainScreenHeader("ЗАМЕТКИ", onAvatarClick = openAccountSettings)
                     Spacer(Modifier.height(20.dp))
                     SearchField(
                         query = query,
@@ -1980,6 +1996,7 @@ private fun CollectionsScreen(
     extraCollections: List<CreatedCollection> = emptyList(),
     deletedNames: Set<String> = emptySet(),
     onOpenCollection: (CreatedCollection) -> Unit,
+    onAvatarClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val palette = collectionPalette
@@ -2014,7 +2031,7 @@ private fun CollectionsScreen(
                 .padding(horizontal = 20.dp)
         ) {
             Spacer(Modifier.height(20.dp))
-            MainScreenHeader("КОЛЛЕКЦИИ")
+            MainScreenHeader("КОЛЛЕКЦИИ", onAvatarClick = onAvatarClick)
             Spacer(Modifier.height(20.dp))
             Box {
                 Row(
@@ -2360,14 +2377,34 @@ private data class AiMessage(val text: String, val fromUser: Boolean, val reacti
 private data class AiPendingRetry(val history: List<AiMessage>, val replaceIndex: Int?)
 
 private val aiChatPreviews = listOf(
-    AiChatPreview("Связи заметок о дизайне", "Сегодня", 6, daysAgo = 0),
-    AiChatPreview("Идеи для Noda", "Вчера", 3, daysAgo = 1),
-    AiChatPreview("Машинное обучение", "12 декабря", 8, daysAgo = 11),
-    AiChatPreview("Книги и заметки для чтения", "10 декабря", 4, daysAgo = 13)
+    AiChatPreview(
+        "Связи заметок о дизайне", "Сегодня", 6,
+        question = "Какие заметки о дизайне связаны между собой?",
+        answer = "В заметках повторяются идеи про спокойную типографику, понятную навигацию и карточки без лишнего декора. Ближе всего друг к другу записи о главном экране и коллекциях.",
+        daysAgo = 0
+    ),
+    AiChatPreview(
+        "Идеи для Noda", "Вчера", 3,
+        question = "Какие идеи для Noda я уже записал?",
+        answer = "Ты записал идеи для быстрого сохранения заметки, связей между записями и поиска по смыслу. AI в этих заметках описан как помощник: он предлагает варианты, а решение остаётся за пользователем.",
+        daysAgo = 1
+    ),
+    AiChatPreview(
+        "Машинное обучение", "12 декабря", 8,
+        question = "Что я записал про машинное обучение?",
+        answer = "В заметках обсуждаются эмбеддинги, локальная модель и сравнение семантического поиска с поиском по ключевым словам. Для прототипа также отмечено, что качество нужно проверять на коротком наборе реальных запросов.",
+        daysAgo = 11
+    ),
+    AiChatPreview(
+        "Книги и заметки для чтения", "10 декабря", 4,
+        question = "Какие книги я хотел сохранить?",
+        answer = "В заметках о чтении ты хотел собирать понравившиеся мысли и названия книг, чтобы позже вернуться к ним. Я не вижу в этих записях конкретного списка названий.",
+        daysAgo = 13
+    )
 )
 
 @Composable
-private fun AiHomeScreen(onNewChat: () -> Unit, onOpenChat: (AiChatPreview) -> Unit, modifier: Modifier = Modifier) {
+private fun AiHomeScreen(onNewChat: () -> Unit, onOpenChat: (AiChatPreview) -> Unit, onAvatarClick: () -> Unit, modifier: Modifier = Modifier) {
     var query by remember { mutableStateOf("") }
     var showFilters by remember { mutableStateOf(false) }
     var selectedStartDate by remember { mutableStateOf<Long?>(null) }
@@ -2398,7 +2435,7 @@ private fun AiHomeScreen(onNewChat: () -> Unit, onOpenChat: (AiChatPreview) -> U
     ) {
         Column(Modifier.padding(horizontal = 20.dp)) {
             Spacer(Modifier.height(20.dp))
-            MainScreenHeader("AI")
+            MainScreenHeader("AI", onAvatarClick = onAvatarClick)
             Spacer(Modifier.height(20.dp))
             Text("История чатов", color = Ink, fontSize = 27.sp, fontFamily = FontFamily.Serif)
             Spacer(Modifier.height(14.dp))
@@ -2625,15 +2662,15 @@ private fun ChatFiltersScreen(
 }
 
 @Composable
-private fun AiChatScreen(chat: AiChatPreview?, notes: List<NotePreview>, onBack: () -> Unit, onNewChat: () -> Unit, modifier: Modifier = Modifier) {
-    var message by remember { mutableStateOf("") }
-    var showHelp by remember { mutableStateOf(false) }
-    var isSending by remember(chat) { mutableStateOf(false) }
-    var requestError by remember(chat) { mutableStateOf<String?>(null) }
-    var pendingRetry by remember(chat) { mutableStateOf<AiPendingRetry?>(null) }
+private fun AiChatScreen(chat: AiChatPreview?, notes: List<NotePreview>, onBack: () -> Unit, onNewChat: () -> Unit, resetKey: Int, modifier: Modifier = Modifier) {
+    var message by remember(chat, resetKey) { mutableStateOf("") }
+    var showHelp by remember(chat, resetKey) { mutableStateOf(false) }
+    var isSending by remember(chat, resetKey) { mutableStateOf(false) }
+    var requestError by remember(chat, resetKey) { mutableStateOf<String?>(null) }
+    var pendingRetry by remember(chat, resetKey) { mutableStateOf<AiPendingRetry?>(null) }
     val context = LocalContext.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
-    val conversation = remember(chat) {
+    val conversation = remember(chat, resetKey) {
         mutableStateListOf<AiMessage>().apply {
             if (chat != null) {
                 add(AiMessage(chat.question, true))
@@ -2996,7 +3033,7 @@ private fun AiChatCard(chat: AiChatPreview, onOpen: () -> Unit, onRename: () -> 
 }
 
 @Composable
-private fun MainScreenHeader(title: String) {
+private fun MainScreenHeader(title: String, onAvatarClick: () -> Unit) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -3014,6 +3051,7 @@ private fun MainScreenHeader(title: String) {
         )
         Box(
             modifier = Modifier.size(48.dp).clip(CircleShape)
+                .clickable(onClick = onAvatarClick)
                 .background(NodaThemeState.resolve(Color(0xFFE9D9C9)))
                 .border(1.dp, NodaThemeState.resolve(Color(0xFFD8C5B4)), CircleShape),
             contentAlignment = Alignment.Center
@@ -3028,8 +3066,8 @@ private fun SettingsScreen(
     page: String?,
     onOpenPage: (String) -> Unit,
     onBack: () -> Unit,
-    aiChatEnabled: Boolean,
-    onAiChatChange: (Boolean) -> Unit,
+    aiSearchEnabled: Boolean,
+    onAiSearchChange: (Boolean) -> Unit,
     aiRelatedEnabled: Boolean,
     onAiRelatedChange: (Boolean) -> Unit,
     aiCollectionsEnabled: Boolean,
@@ -3113,7 +3151,7 @@ private fun SettingsScreen(
                 }
                 "AI" -> {
                     Text("Выберите, какие функции AI доступны в приложении.", color = MutedInk, fontSize = 14.sp, lineHeight = 20.sp)
-                    SettingsSwitchRow("Чат с AI", "Вопросы по заметкам и другим темам", aiChatEnabled, onAiChatChange)
+                    SettingsSwitchRow("Поиск с AI", "Искать заметки по смыслу", aiSearchEnabled, onAiSearchChange)
                     SettingsSwitchRow("Связанные заметки", "Подсказки о похожих заметках", aiRelatedEnabled, onAiRelatedChange)
                     SettingsSwitchRow("Рекомендации коллекций", "Подбор коллекции для заметок", aiCollectionsEnabled, onAiCollectionsChange)
                 }
