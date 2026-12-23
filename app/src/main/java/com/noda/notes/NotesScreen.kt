@@ -39,7 +39,6 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.ContentCopy
@@ -51,11 +50,20 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.ThumbDown
 import androidx.compose.material.icons.filled.ThumbUp
+import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.MenuBook
+import androidx.compose.material.icons.automirrored.filled.NoteAdd
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.Icon
 import androidx.compose.foundation.Image
 import androidx.compose.ui.graphics.asImageBitmap
@@ -100,6 +108,8 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -115,15 +125,35 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.CancellationException
 
-private val Paper get() = NodaThemeState.resolve(Color(0xFFF4E9DD))
-private val Ink get() = NodaThemeState.resolve(Color(0xFF332F2E))
-private val MutedInk get() = NodaThemeState.resolve(Color(0xFF82736A))
-private val Accent get() = NodaThemeState.resolve(Color(0xFFE95B52))
-private val SoftTerracotta get() = NodaThemeState.resolve(Color(0xFFC98778))
-private val CardBorder get() = NodaThemeState.resolve(Color(0xFFE2D3C5))
+private val Paper get() = if (NodaThemeState.darkMode) Color(0xFF1B1816) else Color(0xFFF4E9DD)
+private val Ink get() = if (NodaThemeState.darkMode) Color(0xFFF0E6DD) else Color(0xFF332F2E)
+private val MutedInk get() = if (NodaThemeState.darkMode) Color(0xFFB5A69A) else Color(0xFF82736A)
+private val Accent get() = NodaThemeState.accentColor()
+private val SoftTerracotta get() = NodaThemeState.softAccentColor()
+private val AccentStrong get() = NodaThemeState.strongAccentColor()
+private val CardBorder get() = if (NodaThemeState.darkMode) Color(0xFF4D443D) else Color(0xFFE2D3C5)
 
 private object NodaThemeState {
     var darkMode by mutableStateOf(false)
+    var accentChoice by mutableStateOf("Терракотовый")
+
+    fun accentColor(): Color = when (accentChoice) {
+        "Оливковый" -> Color(0xFF6B8E5B)
+        "Синий" -> Color(0xFF4A78A8)
+        else -> Color(0xFFE95B52)
+    }
+
+    fun softAccentColor(): Color = when (accentChoice) {
+        "Оливковый" -> Color(0xFF7D9A6D)
+        "Синий" -> Color(0xFF6C92B8)
+        else -> Color(0xFFC98778)
+    }
+
+    fun strongAccentColor(): Color = when (accentChoice) {
+        "Оливковый" -> if (darkMode) Color(0xFF93B381) else Color(0xFF5D7A4E)
+        "Синий" -> if (darkMode) Color(0xFF84AAD1) else Color(0xFF4C7299)
+        else -> if (darkMode) Color(0xFFD68272) else Color(0xFFB96859)
+    }
 
     fun resolve(color: Color): Color {
         if (!darkMode) return color
@@ -141,11 +171,12 @@ private object NodaThemeState {
             }
         } else {
             when {
-                luminance > 0.86f -> Color(0xFF292623)
-                luminance > 0.7f -> Color(0xFF332E2A)
-                luminance > 0.48f -> Color(0xFF403A35)
-                luminance > 0.2f -> Color(0xFFB4A69B)
-                else -> Color(0xFFE9DED5)
+                luminance > 0.955f -> Color(0xFF2B2623)
+                luminance > 0.86f -> Color(0xFF1E1B18)
+                luminance > 0.72f -> Color(0xFF3E3731)
+                luminance > 0.45f -> Color(0xFF9E8F84)
+                luminance > 0.2f -> Color(0xFFB8A99D)
+                else -> Color(0xFFF0E6DD)
             }
         }
         return resolved.copy(alpha = color.alpha)
@@ -161,8 +192,20 @@ internal data class NotePreview(
     val daysAgo: Int = 0,
     val relatedTitles: Set<String> = emptySet(),
     val imageUri: String? = null,
-    val collectionNames: Set<String> = setOf(collection)
+    val collectionNames: Set<String> = setOf(collection),
+    val id: String = java.util.UUID.randomUUID().toString()
 )
+
+private fun pluralRu(count: Int, one: String, few: String, many: String): String {
+    val mod100 = kotlin.math.abs(count) % 100
+    val mod10 = mod100 % 10
+    return when {
+        mod100 in 11..19 -> many
+        mod10 == 1 -> one
+        mod10 in 2..4 -> few
+        else -> many
+    }
+}
 
 private const val NODA_LOCAL_PREFS = "noda_local_data"
 private const val PREF_USER_NOTES = "user_notes"
@@ -170,8 +213,16 @@ private const val PREF_SEARCH_DEMO_SEEDED = "search_demo_seeded_v1"
 private const val PREF_CREATED_COLLECTIONS = "created_collections"
 private const val PREF_REPLACED_PREVIEWS = "replaced_preview_titles"
 private const val PREF_DELETED_COLLECTIONS = "deleted_collection_names"
+private const val PREF_NOTES_COLUMNS = "notes_columns"
+private const val PREF_THEME_CHOICE = "theme_choice"
+private const val PREF_TEXT_SCALE = "text_scale"
+private const val PREF_ACCENT_CHOICE = "accent_choice"
+private const val PREF_PROFILE_NAME = "profile_name"
+private const val PREF_AI_CHATS = "ai_chats_v1"
+private const val PREF_AI_CHATS_SEEDED = "ai_chats_seeded_v1"
 
 private fun NotePreview.toJson(): JSONObject = JSONObject().apply {
+    put("id", id)
     put("collection", collection)
     put("title", title)
     put("excerpt", excerpt)
@@ -194,7 +245,8 @@ private fun noteFromJson(json: JSONObject): NotePreview = NotePreview(
     imageUri = json.optString("imageUri").takeUnless { it.isBlank() || it == "null" },
     collectionNames = json.optJSONArray("collectionNames").toStringSet().ifEmpty {
         setOf(json.optString("collection", "Личное"))
-    }
+    },
+    id = json.optString("id").ifBlank { java.util.UUID.randomUUID().toString() }
 )
 
 private fun JSONArray?.toStringSet(): Set<String> = buildSet {
@@ -368,15 +420,17 @@ fun NotesScreen() {
         }
     }
     var openedCollection by remember { mutableStateOf<CreatedCollection?>(null) }
-    var creationDraftTitle by remember { mutableStateOf<String?>(null) }
+    var creationDraftId by remember { mutableStateOf<String?>(null) }
     val replacedPreviewTitles = remember(localPrefs) {
         androidx.compose.runtime.mutableStateListOf<String>().apply {
             addAll(localPrefs.getStringSet(PREF_REPLACED_PREVIEWS, emptySet()).orEmpty())
         }
     }
-    var openedNote by remember { mutableStateOf<NotePreview?>(null) }
+    var openedNoteId by remember { mutableStateOf<String?>(null) }
+    val aiChats = remember(localPrefs) { mutableStateListOf<AiChatPreview>().apply { addAll(loadInitialAiChats(localPrefs)) } }
     var showAiChat by remember { mutableStateOf(false) }
-    var activeAiChat by remember { mutableStateOf<AiChatPreview?>(null) }
+    var activeAiChatId by remember { mutableStateOf<String?>(null) }
+    var aiFocusedNoteId by remember { mutableStateOf<String?>(null) }
     var aiChatSession by remember { mutableStateOf(0) }
     var query by remember { mutableStateOf("") }
     var rankedSearchNotes by remember { mutableStateOf<List<NotePreview>?>(null) }
@@ -385,18 +439,31 @@ fun NotesScreen() {
     var noteSortExpanded by remember { mutableStateOf(false) }
     var settingsPage by remember { mutableStateOf<String?>(null) }
     var aiSearchEnabled by remember { mutableStateOf(localPrefs.getBoolean("ai_search_enabled", true)) }
-    var aiRelatedEnabled by remember { mutableStateOf(true) }
-    var aiCollectionsEnabled by remember { mutableStateOf(true) }
-    var notesColumns by remember { mutableStateOf(1) }
-    var themeChoice by remember { mutableStateOf("Светлая") }
+    var notesColumns by remember { mutableStateOf(localPrefs.getInt(PREF_NOTES_COLUMNS, 1).coerceIn(1, 3)) }
+    var themeChoice by remember { mutableStateOf(localPrefs.getString(PREF_THEME_CHOICE, "Светлая") ?: "Светлая") }
     val openAccountSettings = { selectedTab = "Настройки"; settingsPage = "Аккаунт" }
-    var textScale by remember { mutableStateOf(1f) }
-    var accentChoice by remember { mutableStateOf("Терракотовый") }
+    var textScale by remember { mutableStateOf(localPrefs.getFloat(PREF_TEXT_SCALE, 1f).coerceIn(0.85f, 1.25f)) }
+    var accentChoice by remember { mutableStateOf(localPrefs.getString(PREF_ACCENT_CHOICE, "Терракотовый") ?: "Терракотовый") }
+    var profileName by remember { mutableStateOf(localPrefs.getString(PREF_PROFILE_NAME, "") ?: "") }
+    val profileInitial = profileName.trim().firstOrNull()?.uppercase() ?: "И"
     val configuration = LocalConfiguration.current
-    NodaThemeState.darkMode = themeChoice == "Тёмная" ||
+    val isDarkMode = themeChoice == "Тёмная" ||
         (themeChoice == "Системная" && (configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES)
-    var noteRemindersEnabled by remember { mutableStateOf(true) }
-    var aiNotificationsEnabled by remember { mutableStateOf(false) }
+    NodaThemeState.darkMode = isDarkMode
+    NodaThemeState.accentChoice = accentChoice
+    LaunchedEffect(isDarkMode) {
+        (context as? ComponentActivity)?.enableEdgeToEdge(
+            statusBarStyle = if (isDarkMode) {
+                SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+            } else {
+                SystemBarStyle.light(
+                    android.graphics.Color.TRANSPARENT,
+                    android.graphics.Color.TRANSPARENT
+                )
+            },
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        )
+    }
     var showClearDataDialog by remember { mutableStateOf(false) }
     var dataMessage by remember { mutableStateOf<String?>(null) }
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
@@ -451,8 +518,11 @@ fun NotesScreen() {
                 (selectedEndDate == null || noteDate < selectedEndDate!! + MILLIS_PER_DAY)
             matchesCollection && matchesImageFilter && matchesDate
         }
-        if (sortNewestFirst) filtered else filtered.reversed()
+        if (sortNewestFirst) filtered.sortedBy { it.daysAgo } else filtered.sortedByDescending { it.daysAgo }
     }
+    val openedNote = allNotes.find { it.id == openedNoteId }
+    val activeAiChat = aiChats.find { it.id == activeAiChatId }
+    val aiFocusedNote = allNotes.find { it.id == aiFocusedNoteId }
 
     val visibleNotes = if (query.isBlank()) notes else rankedSearchNotes ?: notes.filter {
         it.title.contains(query, ignoreCase = true) || it.excerpt.contains(query, ignoreCase = true)
@@ -489,17 +559,43 @@ fun NotesScreen() {
         }
     }
 
-    LaunchedEffect(userNotes.toList(), createdCollections.toList(), replacedPreviewTitles.toList(), deletedCollectionNames.toList()) {
+    LaunchedEffect(userNotes.toList(), createdCollections.toList(), replacedPreviewTitles.toList(), deletedCollectionNames.toList(), aiChats.toList()) {
         val notesJson = JSONArray().apply { userNotes.forEach { put(it.toJson()) } }.toString()
         val collectionsJson = JSONArray().apply { createdCollections.forEach { put(it.toJson()) } }.toString()
+        val chatsJson = JSONArray().apply { aiChats.forEach { put(it.toJson()) } }.toString()
         localPrefs.edit()
             .putString(PREF_USER_NOTES, notesJson)
             .putString(PREF_CREATED_COLLECTIONS, collectionsJson)
             .putStringSet(PREF_REPLACED_PREVIEWS, replacedPreviewTitles.toSet())
             .putStringSet(PREF_DELETED_COLLECTIONS, deletedCollectionNames.toSet())
+            .putString(PREF_AI_CHATS, chatsJson)
             .apply()
     }
 
+    BackHandler(
+        enabled = showFilters || showNoteEditor || showCollectionEditor || openedNote != null ||
+            openedCollection != null || (selectedTab == "AI" && showAiChat) ||
+            (selectedTab == "Настройки" && settingsPage != null) || selectedTab != "Заметки"
+    ) {
+        when {
+            showFilters -> showFilters = false
+            showNoteEditor -> { showNoteEditor = false; creationDraftId = null }
+            showCollectionEditor -> showCollectionEditor = false
+            openedNote != null -> openedNoteId = null
+            openedCollection != null -> openedCollection = null
+            selectedTab == "AI" && showAiChat -> { showAiChat = false; activeAiChatId = null; aiFocusedNoteId = null }
+            selectedTab == "Настройки" && settingsPage != null -> settingsPage = null
+            selectedTab != "Заметки" -> selectedTab = "Заметки"
+        }
+    }
+
+    val baseDensity = LocalDensity.current
+    CompositionLocalProvider(
+        LocalDensity provides Density(
+            density = baseDensity.density,
+            fontScale = baseDensity.fontScale * textScale
+        )
+    ) {
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
@@ -514,7 +610,7 @@ fun NotesScreen() {
                     collection = collection,
                     notes = allNotes.filter { collection.name in it.collectionNames },
                     onBack = { openedCollection = null },
-                    onOpenNote = { openedNote = it },
+                    onOpenNote = { openedNoteId = it.id },
                     onEdit = { showCollectionEditor = true },
                     onDelete = {
                         val deletedName = collection.name
@@ -527,7 +623,7 @@ fun NotesScreen() {
                                     collection = if (note.collection == deletedName) names.firstOrNull() ?: "Личное" else note.collection,
                                     collectionNames = names
                                 )
-                                val existingIndex = userNotes.indexOfFirst { it.title == note.title }
+                                val existingIndex = userNotes.indexOfFirst { it.id == note.id }
                                 if (existingIndex >= 0) userNotes[existingIndex] = updated
                                 else {
                                     replacedPreviewTitles.add(note.title)
@@ -543,6 +639,7 @@ fun NotesScreen() {
                     notes = allNotes,
                     extraCollections = createdCollections.toList(),
                     deletedNames = deletedCollectionNames.toSet(),
+                    profileInitial = profileInitial,
                     onOpenCollection = { openedCollection = it },
                     onAvatarClick = openAccountSettings,
                     modifier = Modifier.fillMaxSize()
@@ -552,15 +649,69 @@ fun NotesScreen() {
                     AiChatScreen(
                         chat = activeAiChat,
                         notes = allNotes,
-                        onBack = { showAiChat = false; activeAiChat = null },
-                        onNewChat = { activeAiChat = null; aiChatSession++ },
+                        focusedNote = aiFocusedNote,
+                        onBack = { showAiChat = false; activeAiChatId = null; aiFocusedNoteId = null },
+                        onNewChat = { activeAiChatId = null; aiFocusedNoteId = null; aiChatSession++ },
+                        onSaveConversation = { messages ->
+                            if (messages.isEmpty()) return@AiChatScreen
+                            val firstQuestion = messages.firstOrNull { it.fromUser }?.text.orEmpty()
+                            val firstAnswer = messages.firstOrNull { !it.fromUser }?.text.orEmpty()
+                            val currentId = activeAiChatId
+                            val existingIndex = if (currentId != null) aiChats.indexOfFirst { it.id == currentId } else -1
+                            if (existingIndex >= 0) {
+                                val existing = aiChats[existingIndex]
+                                aiChats[existingIndex] = existing.copy(
+                                    date = "Сегодня",
+                                    daysAgo = 0,
+                                    messages = messages.size,
+                                    question = firstQuestion.ifBlank { existing.question },
+                                    answer = firstAnswer.ifBlank { existing.answer },
+                                    history = messages
+                                )
+                            } else {
+                                val rawTitle = aiFocusedNote?.title?.let { "О заметке: $it" }
+                                    ?: firstQuestion.lineSequence().firstOrNull().orEmpty().trim()
+                                val title = rawTitle.take(44).ifBlank { "Новый чат" }
+                                val created = AiChatPreview(
+                                    title = title,
+                                    date = "Сегодня",
+                                    messages = messages.size,
+                                    question = firstQuestion,
+                                    answer = firstAnswer,
+                                    daysAgo = 0,
+                                    history = messages
+                                )
+                                aiChats.add(0, created)
+                                activeAiChatId = created.id
+                            }
+                        },
+                        onSaveAsNote = { suggestedTitle, content ->
+                            val newNote = NotePreview(
+                                collection = "Идеи",
+                                title = suggestedTitle.ifBlank { "Заметка из AI-чата" },
+                                excerpt = content.trim(),
+                                date = "сегодня",
+                                daysAgo = 0,
+                                collectionNames = setOf("Идеи")
+                            )
+                            userNotes.add(0, newNote)
+                        },
                         resetKey = aiChatSession,
                         modifier = Modifier.fillMaxSize()
                     )
                 } else {
                     AiHomeScreen(
-                        onNewChat = { activeAiChat = null; aiChatSession++; showAiChat = true },
-                        onOpenChat = { activeAiChat = it; showAiChat = true },
+                        chats = aiChats,
+                        profileInitial = profileInitial,
+                        onNewChat = { activeAiChatId = null; aiFocusedNoteId = null; aiChatSession++; showAiChat = true },
+                        onOpenChat = { activeAiChatId = it.id; aiFocusedNoteId = null; aiChatSession++; showAiChat = true },
+                        onRenameChat = { target, newTitle ->
+                            val idx = aiChats.indexOfFirst { it.id == target.id }
+                            if (idx >= 0) aiChats[idx] = aiChats[idx].copy(title = newTitle)
+                        },
+                        onDeleteChat = { target ->
+                            aiChats.removeAll { it.id == target.id }
+                        },
                         onAvatarClick = openAccountSettings,
                         modifier = Modifier.fillMaxSize()
                     )
@@ -570,27 +721,36 @@ fun NotesScreen() {
                     page = settingsPage,
                     onOpenPage = { settingsPage = it },
                     onBack = { settingsPage = null },
+                    profileName = profileName,
+                    onProfileNameChange = {
+                        profileName = it
+                        localPrefs.edit().putString(PREF_PROFILE_NAME, it).apply()
+                    },
                     aiSearchEnabled = aiSearchEnabled,
                     onAiSearchChange = {
                         aiSearchEnabled = it
                         localPrefs.edit().putBoolean("ai_search_enabled", it).apply()
                     },
-                    aiRelatedEnabled = aiRelatedEnabled,
-                    onAiRelatedChange = { aiRelatedEnabled = it },
-                    aiCollectionsEnabled = aiCollectionsEnabled,
-                    onAiCollectionsChange = { aiCollectionsEnabled = it },
                     notesColumns = notesColumns,
-                    onNotesColumnsChange = { notesColumns = it },
+                    onNotesColumnsChange = {
+                        notesColumns = it
+                        localPrefs.edit().putInt(PREF_NOTES_COLUMNS, it).apply()
+                    },
                     themeChoice = themeChoice,
-                    onThemeChange = { themeChoice = it },
+                    onThemeChange = {
+                        themeChoice = it
+                        localPrefs.edit().putString(PREF_THEME_CHOICE, it).apply()
+                    },
                     textScale = textScale,
-                    onTextScaleChange = { textScale = it },
+                    onTextScaleChange = {
+                        textScale = it
+                        localPrefs.edit().putFloat(PREF_TEXT_SCALE, it).apply()
+                    },
                     accentChoice = accentChoice,
-                    onAccentChange = { accentChoice = it },
-                    noteRemindersEnabled = noteRemindersEnabled,
-                    onNoteRemindersChange = { noteRemindersEnabled = it },
-                    aiNotificationsEnabled = aiNotificationsEnabled,
-                    onAiNotificationsChange = { aiNotificationsEnabled = it },
+                    onAccentChange = {
+                        accentChoice = it
+                        localPrefs.edit().putString(PREF_ACCENT_CHOICE, it).apply()
+                    },
                     dataMessage = dataMessage,
                     onImport = { importLauncher.launch(arrayOf("text/markdown", "text/plain", "text/x-markdown")) },
                     onExport = { format ->
@@ -609,7 +769,7 @@ fun NotesScreen() {
                         .padding(horizontal = horizontal)
                 ) {
                     Spacer(Modifier.height(20.dp))
-                    MainScreenHeader("ЗАМЕТКИ", onAvatarClick = openAccountSettings)
+                    MainScreenHeader("ЗАМЕТКИ", profileInitial = profileInitial, onAvatarClick = openAccountSettings)
                     Spacer(Modifier.height(20.dp))
                     SearchField(
                         query = query,
@@ -682,14 +842,14 @@ fun NotesScreen() {
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        gridItems(visibleNotes) { note -> NoteCard(note, columns = notesColumns, onClick = { openedNote = note }) }
+                        gridItems(visibleNotes) { note -> NoteCard(note, columns = notesColumns, onClick = { openedNoteId = note.id }) }
                     }
                 } else LazyColumn(
                     modifier = Modifier.weight(1f),
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(start = horizontal, end = horizontal, top = 0.dp, bottom = 92.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
-                    items(visibleNotes) { note -> NoteCard(note, onClick = { openedNote = note }) }
+                    items(visibleNotes) { note -> NoteCard(note, onClick = { openedNoteId = note.id }) }
                     if (visibleNotes.isEmpty()) item {
                         Column(
                             modifier = Modifier.fillParentMaxSize().padding(bottom = 80.dp),
@@ -721,7 +881,7 @@ fun NotesScreen() {
                     .clickable {
                         if (selectedTab == "Заметки") showNoteEditor = true
                         else if (selectedTab == "Коллекции" && openedCollection == null) showCollectionEditor = true
-                        else if (selectedTab == "AI") { activeAiChat = null; showAiChat = true }
+                        else if (selectedTab == "AI") { activeAiChatId = null; aiFocusedNoteId = null; aiChatSession++; showAiChat = true }
                     }
             ) {
                 Canvas(Modifier.fillMaxSize().padding(19.dp)) {
@@ -779,12 +939,15 @@ fun NotesScreen() {
             AlertDialog(
                 onDismissRequest = { showClearDataDialog = false },
                 title = { Text("Очистить локальные данные?", color = Ink) },
-                text = { Text("Будут удалены созданные и импортированные заметки.", color = MutedInk) },
+                text = { Text("Будут удалены все заметки и созданные коллекции.", color = MutedInk) },
                 confirmButton = {
                     TextButton(onClick = {
                         userNotes.clear()
+                        createdCollections.clear()
+                        deletedCollectionNames.clear()
+                        aiChats.clear()
                         showClearDataDialog = false
-                        dataMessage = "Локальные заметки удалены"
+                        dataMessage = "Локальные данные очищены"
                     }) { Text("Очистить", color = NodaThemeState.resolve(Color(0xFFB96859))) }
                 },
                 dismissButton = { TextButton(onClick = { showClearDataDialog = false }) { Text("Отмена", color = Ink) } },
@@ -794,13 +957,16 @@ fun NotesScreen() {
         if (showNoteEditor) {
             NoteEditorScreen(
                 collections = collections,
-                availableNotes = allNotes,
+                availableNotes = allNotes.filterNot { it.id == creationDraftId },
                 initialNote = null,
-                onBack = { showNoteEditor = false; creationDraftTitle = null },
+                onBack = { showNoteEditor = false; creationDraftId = null },
                 onSave = { saved ->
-                    creationDraftTitle?.let { previous -> userNotes.removeAll { it.title == previous } }
-                    creationDraftTitle = saved.title
-                    userNotes.add(0, saved)
+                    val targetId = creationDraftId ?: saved.id
+                    val normalized = saved.copy(id = targetId)
+                    creationDraftId = targetId
+                    val existingIndex = userNotes.indexOfFirst { it.id == targetId }
+                    if (existingIndex >= 0) userNotes[existingIndex] = normalized
+                    else userNotes.add(0, normalized)
                 }
             )
         }
@@ -823,7 +989,7 @@ fun NotesScreen() {
                                     collection = if (note.collection !in names) names.firstOrNull() ?: "Личное" else note.collection,
                                     collectionNames = names
                                 )
-                                val existingIndex = userNotes.indexOfFirst { it.title == note.title }
+                                val existingIndex = userNotes.indexOfFirst { it.id == note.id }
                                 if (existingIndex >= 0) userNotes[existingIndex] = updated
                                 else {
                                     replacedPreviewTitles.add(note.title)
@@ -841,21 +1007,33 @@ fun NotesScreen() {
             )
         }
         openedNote?.let { note ->
-            NoteViewScreen(note, allNotes.filter { it.title in note.relatedTitles }.ifEmpty { allNotes.filter { it.title != note.title }.take(2) },
+            NoteViewScreen(
+                note = note,
+                relatedNotes = allNotes.filter { it.id != note.id && it.title in note.relatedTitles },
                 collections = collections,
-                availableNotes = allNotes.filterNot { it.title == note.title },
-                onBack = { openedNote = null },
-                onOpenNote = { openedNote = it },
+                availableNotes = allNotes.filterNot { it.id == note.id },
+                onBack = { openedNoteId = null },
+                onOpenNote = { openedNoteId = it.id },
                 onDelete = { deleted ->
-                    userNotes.removeAll { it.title == deleted.title || it.title == note.title }
-                    openedNote = null
+                    userNotes.removeAll { it.id == deleted.id }
+                    openedNoteId = null
                 },
-                onSave = { sourceTitle, previousTitle, saved ->
-                    replacedPreviewTitles.add(sourceTitle)
-                    userNotes.removeAll { it.title == previousTitle }
-                    userNotes.add(0, saved)
-                })
+                onDiscussWithAi = { target ->
+                    openedNoteId = null
+                    selectedTab = "AI"
+                    activeAiChatId = null
+                    aiFocusedNoteId = target.id
+                    aiChatSession++
+                    showAiChat = true
+                },
+                onSave = { saved ->
+                    val existingIndex = userNotes.indexOfFirst { it.id == saved.id }
+                    if (existingIndex >= 0) userNotes[existingIndex] = saved
+                    else userNotes.add(0, saved)
+                }
+            )
         }
+    }
     }
 }
 
@@ -883,8 +1061,9 @@ private fun NoteEditorScreen(
             imageUri = uri.toString()
         }
     }
+    val draftId = remember(initialNote?.id) { initialNote?.id ?: java.util.UUID.randomUUID().toString() }
     LaunchedEffect(title, body, selectedCollections, selectedLinks, hasImage, imageUri) {
-        if (title.isNotBlank() || body.isNotBlank() || initialNote != null) onSave(NotePreview(
+        if (title.isNotBlank() || body.isNotBlank() || hasImage || initialNote != null) onSave(NotePreview(
             selectedCollections.firstOrNull() ?: "Личное",
             title.ifBlank { "Без названия" },
             body,
@@ -893,13 +1072,14 @@ private fun NoteEditorScreen(
             initialNote?.daysAgo ?: 0,
             selectedLinks,
             imageUri,
-            selectedCollections.ifEmpty { setOf("Личное") }
+            selectedCollections.ifEmpty { setOf("Личное") },
+            id = draftId
         ))
     }
 
     Box(modifier = Modifier.fillMaxSize().background(Paper)) {
         BackgroundArt()
-        Column(modifier = Modifier.fillMaxSize()) {
+        Column(modifier = Modifier.fillMaxSize().imePadding()) {
             Row(
                 modifier = Modifier.fillMaxWidth()
                     .padding(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding())
@@ -918,7 +1098,7 @@ private fun NoteEditorScreen(
                 Text(
                     "СОХРАНИТЬ",
                     modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable(onClick = onBack).padding(horizontal = 8.dp, vertical = 10.dp),
-                    color = NodaThemeState.resolve(Color(0xFFB96859)),
+                    color = AccentStrong,
                     fontSize = 11.sp,
                     letterSpacing = 1.2.sp,
                     fontWeight = FontWeight.Medium
@@ -948,7 +1128,7 @@ private fun NoteEditorScreen(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(now, color = NodaThemeState.resolve(Color(0xFF75645A)), fontSize = 11.sp)
                         if (body.isNotEmpty()) {
-                            Text("   ${body.length} символов", color = NodaThemeState.resolve(Color(0xFF75645A)), fontSize = 11.sp)
+                            Text("   ${body.length} ${pluralRu(body.length, "символ", "символа", "символов")}", color = NodaThemeState.resolve(Color(0xFF75645A)), fontSize = 11.sp)
                         }
                     }
                     Spacer(Modifier.height(16.dp))
@@ -969,6 +1149,17 @@ private fun NoteEditorScreen(
                     Spacer(Modifier.height(12.dp))
                     Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
                         EditorPhotoButton { photoPicker.launch(arrayOf("image/*")) }
+                    }
+                    if (hasImage) {
+                        Spacer(Modifier.height(14.dp))
+                        NoteImagePreview(
+                            imageUri = imageUri,
+                            editable = true,
+                            onRemove = {
+                                hasImage = false
+                                imageUri = null
+                            }
+                        )
                     }
                 }
 
@@ -1056,7 +1247,7 @@ private fun EditorSectionHeader(title: String, action: String, onClick: () -> Un
             action,
             modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable(onClick = onClick)
                 .padding(horizontal = 8.dp, vertical = 7.dp),
-            color = NodaThemeState.resolve(Color(0xFFBD5149)), fontSize = 14.sp, fontWeight = FontWeight.Medium
+            color = AccentStrong, fontSize = 14.sp, fontWeight = FontWeight.Medium
         )
     }
 }
@@ -1086,9 +1277,42 @@ private fun EditorChips(values: List<String>, onRemove: (String) -> Unit) {
 }
 
 @Composable
-private fun NoteCollectionChips(values: List<String>, onRemove: (String) -> Unit) {
+private fun FlowChipRow(
+    gap: androidx.compose.ui.unit.Dp = 8.dp,
+    content: @Composable () -> Unit
+) {
     Layout(
-        content = {
+        content = content,
+        measurePolicy = { measurables, constraints ->
+            val gapPx = gap.roundToPx()
+            val placeables = measurables.map { it.measure(constraints.copy(minWidth = 0, minHeight = 0)) }
+            val positions = mutableListOf<Pair<Int, Int>>()
+            var x = 0
+            var y = 0
+            var rowHeight = 0
+            placeables.forEach { placeable ->
+                if (x > 0 && x + placeable.width > constraints.maxWidth) {
+                    x = 0
+                    y += rowHeight + gapPx
+                    rowHeight = 0
+                }
+                positions += x to y
+                x += placeable.width + gapPx
+                rowHeight = maxOf(rowHeight, placeable.height)
+            }
+            val height = if (placeables.isEmpty()) 0 else y + rowHeight
+            layout(constraints.maxWidth, height) {
+                placeables.forEachIndexed { index, placeable ->
+                    placeable.placeRelative(positions[index].first, positions[index].second)
+                }
+            }
+        }
+    )
+}
+
+@Composable
+private fun NoteCollectionChips(values: List<String>, onRemove: (String) -> Unit) {
+    FlowChipRow(gap = 7.dp) {
         values.forEach { value ->
             Text(
                 "$value  ×",
@@ -1104,32 +1328,7 @@ private fun NoteCollectionChips(values: List<String>, onRemove: (String) -> Unit
                 overflow = TextOverflow.Ellipsis
             )
         }
-        },
-        measurePolicy = { measurables, constraints ->
-            val gap = 7.dp.roundToPx()
-            val placeables = measurables.map { it.measure(constraints.copy(minWidth = 0, minHeight = 0)) }
-            val positions = mutableListOf<Pair<Int, Int>>()
-            var x = 0
-            var y = 0
-            var rowHeight = 0
-            placeables.forEach { placeable ->
-                if (x > 0 && x + placeable.width > constraints.maxWidth) {
-                    x = 0
-                    y += rowHeight + gap
-                    rowHeight = 0
-                }
-                positions += x to y
-                x += placeable.width + gap
-                rowHeight = maxOf(rowHeight, placeable.height)
-            }
-            val height = if (placeables.isEmpty()) 0 else y + rowHeight
-            layout(constraints.maxWidth, height) {
-                placeables.forEachIndexed { index, placeable ->
-                    placeable.placeRelative(positions[index].first, positions[index].second)
-                }
-            }
-        }
-    )
+    }
 }
 
 @Composable
@@ -1138,7 +1337,10 @@ private fun ChoiceDialog(title: String, choices: List<String>, selected: Set<Str
         onDismissRequest = onDismiss,
         title = { Text(title, color = Ink) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                modifier = Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 choices.forEach { choice ->
                     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable {
                         onChange(if (choice in selected) selected - choice else selected + choice)
@@ -1360,7 +1562,12 @@ private fun FiltersScreen(
                 .clickable(onClick = onApply),
             contentAlignment = Alignment.Center
         ) {
-            Text("Показать заметки", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+            Text(
+                "Показать заметки",
+                color = if (NodaThemeState.darkMode) Color(0xFF231F1D) else Color.White,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Medium
+            )
         }
 
         if (showDatePicker) {
@@ -1377,7 +1584,7 @@ private fun FiltersScreen(
                 navigationContentColor = Ink,
                 dayContentColor = Ink,
                 selectedDayContainerColor = NodaThemeState.resolve(Color(0xFF373331)),
-                selectedDayContentColor = Color.White,
+                selectedDayContentColor = if (NodaThemeState.darkMode) Color(0xFF231F1D) else Color.White,
                 dayInSelectionRangeContainerColor = NodaThemeState.resolve(Color(0xFFE8E1D9)),
                 dayInSelectionRangeContentColor = Ink,
                 todayDateBorderColor = NodaThemeState.resolve(Color(0xFF8A7568)),
@@ -1448,20 +1655,27 @@ private fun SelectionMark(selected: Boolean) {
             ),
         contentAlignment = Alignment.Center
     ) {
-        if (selected) Text("✓", color = Color.White, fontSize = 13.sp, lineHeight = 14.sp)
+        if (selected) Text(
+            "✓",
+            color = if (NodaThemeState.darkMode) Color(0xFF231F1D) else Color.White,
+            fontSize = 13.sp,
+            lineHeight = 14.sp
+        )
     }
 }
 
 @Composable
 private fun NoteCard(note: NotePreview, columns: Int = 1, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(29.dp)
-    val cardPadding = when (columns) { 2 -> 14.dp; 3 -> 10.dp; else -> 20.dp }
-    val titleSize = when (columns) { 2 -> 19.sp; 3 -> 15.sp; else -> 24.sp }
-    val titleLine = when (columns) { 2 -> 23.sp; 3 -> 18.sp; else -> 29.sp }
+    val shape = RoundedCornerShape(when (columns) { 3 -> 20.dp; 2 -> 24.dp; else -> 29.dp })
+    val cardPadding = when (columns) { 2 -> 14.dp; 3 -> 11.dp; else -> 20.dp }
+    val titleSize = when (columns) { 2 -> 18.sp; 3 -> 14.sp; else -> 24.sp }
+    val titleLine = when (columns) { 2 -> 22.sp; 3 -> 18.sp; else -> 29.sp }
     val metadataSize = if (columns == 3) 10.sp else if (columns == 2) 11.sp else 13.sp
+    val gridHeight = when (columns) { 2 -> 186.dp; 3 -> 148.dp; else -> null }
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .then(if (gridHeight != null) Modifier.height(gridHeight) else Modifier)
             .shadow(
                 elevation = 2.dp,
                 shape = shape,
@@ -1488,7 +1702,7 @@ private fun NoteCard(note: NotePreview, columns: Int = 1, onClick: () -> Unit) {
             fontSize = titleSize,
             lineHeight = titleLine,
             fontFamily = FontFamily.Serif,
-            maxLines = if (columns == 3) 4 else 3,
+            maxLines = if (columns == 3) 3 else if (columns == 2) 2 else 3,
             overflow = TextOverflow.Ellipsis
         )
         if (columns != 3) {
@@ -1502,16 +1716,59 @@ private fun NoteCard(note: NotePreview, columns: Int = 1, onClick: () -> Unit) {
                 overflow = TextOverflow.Ellipsis
             )
         }
-        Spacer(Modifier.height(if (columns == 3) 6.dp else 10.dp))
+        if (gridHeight != null) {
+            Spacer(Modifier.weight(1f))
+        } else {
+            Spacer(Modifier.height(10.dp))
+        }
         Text(
             text = note.date,
             modifier = Modifier.align(Alignment.End),
             color = NodaThemeState.resolve(Color(0xFFA38A7B)),
             fontSize = if (columns == 3) 9.sp else if (columns == 2) 10.sp else 12.sp,
             fontFamily = FontFamily.Serif,
-            maxLines = if (columns == 3) 2 else 1,
+            maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
+    }
+}
+
+@Composable
+private fun NoteImagePreview(
+    imageUri: String?,
+    editable: Boolean = false,
+    onRemove: () -> Unit = {}
+) {
+    val context = LocalContext.current
+    val bitmap = remember(imageUri) {
+        imageUri?.let { uri ->
+            runCatching { context.contentResolver.openInputStream(Uri.parse(uri))?.use { BitmapFactory.decodeStream(it)?.asImageBitmap() } }.getOrNull()
+        }
+    }
+    Box(
+        modifier = Modifier.fillMaxWidth().height(190.dp).clip(RoundedCornerShape(20.dp))
+            .background(NodaThemeState.resolve(Color(0xFFE7D7C6))),
+        contentAlignment = Alignment.Center
+    ) {
+        if (bitmap != null) {
+            Image(bitmap, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+        } else {
+            IconMark(IconKind.Photo, NodaThemeState.resolve(Color(0xFF9C8474)), Modifier.size(42.dp))
+        }
+        if (editable) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(10.dp)
+                    .size(32.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xB31B1816))
+                    .clickable(onClick = onRemove),
+                contentAlignment = Alignment.Center
+            ) {
+                Text("×", color = Color.White, fontSize = 18.sp, lineHeight = 18.sp)
+            }
+        }
     }
 }
 
@@ -1524,19 +1781,18 @@ private fun NoteViewScreen(
     onBack: () -> Unit,
     onOpenNote: (NotePreview) -> Unit,
     onDelete: (NotePreview) -> Unit,
-    onSave: (String, String, NotePreview) -> Unit
+    onDiscussWithAi: (NotePreview) -> Unit = {},
+    onSave: (NotePreview) -> Unit
 ) {
-    var isEditing by remember(note.title) { mutableStateOf(false) }
-    var title by remember(note.title) { mutableStateOf(note.title) }
-    var body by remember(note.title) { mutableStateOf(note.excerpt) }
-    var selectedCollections by remember(note.title) { mutableStateOf(note.collectionNames) }
-    var selectedLinks by remember(note.title) { mutableStateOf(note.relatedTitles) }
-    var hasImage by remember(note.title) { mutableStateOf(note.hasImage) }
-    var imageUri by remember(note.title) { mutableStateOf(note.imageUri) }
+    var isEditing by remember(note.id) { mutableStateOf(false) }
+    var title by remember(note.id) { mutableStateOf(note.title) }
+    var body by remember(note.id) { mutableStateOf(note.excerpt) }
+    var selectedCollections by remember(note.id) { mutableStateOf(note.collectionNames) }
+    var selectedLinks by remember(note.id) { mutableStateOf(note.relatedTitles) }
+    var hasImage by remember(note.id) { mutableStateOf(note.hasImage) }
+    var imageUri by remember(note.id) { mutableStateOf(note.imageUri) }
     var dialog by remember { mutableStateOf<String?>(null) }
     var showActions by remember { mutableStateOf(false) }
-    var lastSavedTitle by remember(note.title) { mutableStateOf(note.title) }
-    var hasEdited by remember(note.title) { mutableStateOf(false) }
     val context = LocalContext.current
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -1547,27 +1803,34 @@ private fun NoteViewScreen(
     }
     LaunchedEffect(isEditing, title, body, selectedCollections, selectedLinks, hasImage, imageUri) {
         if (isEditing) {
-            val edited = NotePreview(
-                selectedCollections.firstOrNull() ?: "Личное", title.ifBlank { "Без названия" }, body,
-                note.date, hasImage, note.daysAgo, selectedLinks, imageUri,
-                selectedCollections.ifEmpty { setOf("Личное") }
+            onSave(
+                NotePreview(
+                    collection = selectedCollections.firstOrNull() ?: "Личное",
+                    title = title.ifBlank { "Без названия" },
+                    excerpt = body,
+                    date = note.date,
+                    hasImage = hasImage,
+                    daysAgo = note.daysAgo,
+                    relatedTitles = selectedLinks,
+                    imageUri = imageUri,
+                    collectionNames = selectedCollections.ifEmpty { setOf("Личное") },
+                    id = note.id
+                )
             )
-            val previousTitle = lastSavedTitle
-            lastSavedTitle = edited.title
-            onSave(note.title, previousTitle, edited)
         }
     }
-    val date = remember(note) {
+    val date = remember(note.daysAgo) {
         val daysAgo = note.daysAgo
         when (daysAgo) {
             0 -> "Сегодня"
             1 -> "Вчера"
-            else -> "$daysAgo дней назад"
+            else -> "$daysAgo ${pluralRu(daysAgo, "день", "дня", "дней")} назад"
         }
     }
+    BackHandler(enabled = showActions) { showActions = false }
     Box(modifier = Modifier.fillMaxSize().background(Paper)) {
         BackgroundArt()
-        Column(modifier = Modifier.fillMaxSize()) {
+        Column(modifier = Modifier.fillMaxSize().imePadding()) {
             Row(
                 modifier = Modifier.fillMaxWidth()
                     .padding(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding())
@@ -1583,27 +1846,32 @@ private fun NoteViewScreen(
                     Text("  Заметки", color = SoftTerracotta, fontSize = 14.sp)
                 }
                 Spacer(Modifier.weight(1f))
-                listOf(Icons.Filled.AutoAwesome, if (isEditing) Icons.AutoMirrored.Filled.MenuBook else Icons.Filled.Edit, Icons.Filled.MoreHoriz).forEachIndexed { index, icon ->
+                listOf(if (isEditing) Icons.AutoMirrored.Filled.MenuBook else Icons.Filled.Edit, Icons.Filled.MoreHoriz).forEachIndexed { index, icon ->
                     Box(
                         modifier = Modifier.padding(start = 8.dp).size(42.dp).clip(CircleShape)
                             .background(NodaThemeState.resolve(Color(0xFFFFFBF7))).border(1.dp, CardBorder, CircleShape)
                             .clickable {
                                 when (index) {
-                                    1 -> {
+                                    0 -> {
                                         if (isEditing) {
-                                            val saved = NotePreview(
-                                                selectedCollections.firstOrNull() ?: "Личное",
-                                                title.ifBlank { "Без названия" }, body, note.date, hasImage,
-                                                note.daysAgo, selectedLinks, imageUri,
-                                                selectedCollections.ifEmpty { setOf("Личное") }
+                                            onSave(
+                                                NotePreview(
+                                                    collection = selectedCollections.firstOrNull() ?: "Личное",
+                                                    title = title.ifBlank { "Без названия" },
+                                                    excerpt = body,
+                                                    date = note.date,
+                                                    hasImage = hasImage,
+                                                    daysAgo = note.daysAgo,
+                                                    relatedTitles = selectedLinks,
+                                                    imageUri = imageUri,
+                                                    collectionNames = selectedCollections.ifEmpty { setOf("Личное") },
+                                                    id = note.id
+                                                )
                                             )
-                                            onSave(note.title, lastSavedTitle, saved)
-                                            lastSavedTitle = saved.title
                                         }
                                         isEditing = !isEditing
-                                        hasEdited = true
                                     }
-                                    2 -> showActions = true
+                                    1 -> showActions = true
                                 }
                             },
                         contentAlignment = Alignment.Center
@@ -1625,7 +1893,7 @@ private fun NoteViewScreen(
                 Spacer(Modifier.height(12.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(date, color = MutedInk, fontSize = 14.sp)
-                    if (isEditing && body.isNotEmpty()) Text("   ${body.length} символов", color = NodaThemeState.resolve(Color(0xFF75645A)), fontSize = 11.sp)
+                    if (isEditing && body.isNotEmpty()) Text("   ${body.length} ${pluralRu(body.length, "символ", "символа", "символов")}", color = NodaThemeState.resolve(Color(0xFF75645A)), fontSize = 11.sp)
                 }
                 Spacer(Modifier.height(24.dp))
                 BasicTextField(
@@ -1642,21 +1910,14 @@ private fun NoteViewScreen(
                 }
                 if (hasImage) {
                     Spacer(Modifier.height(24.dp))
-                    val context = LocalContext.current
-                    val bitmap = remember(imageUri) {
-                        imageUri?.let { uri ->
-                            runCatching { context.contentResolver.openInputStream(Uri.parse(uri))?.use { BitmapFactory.decodeStream(it)?.asImageBitmap() } }.getOrNull()
+                    NoteImagePreview(
+                        imageUri = imageUri,
+                        editable = isEditing,
+                        onRemove = {
+                            hasImage = false
+                            imageUri = null
                         }
-                    }
-                    Box(
-                        modifier = Modifier.fillMaxWidth().height(190.dp).clip(RoundedCornerShape(20.dp))
-                            .background(NodaThemeState.resolve(Color(0xFFE7D7C6))),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (bitmap != null) {
-                            Image(bitmap, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
-                        } else IconMark(IconKind.Photo, NodaThemeState.resolve(Color(0xFF9C8474)), Modifier.size(42.dp))
-                    }
+                    )
                 }
                 Spacer(Modifier.height(30.dp))
                 if (isEditing) EditorSectionHeader("В коллекциях", "+ Добавить") { dialog = "collections" }
@@ -1665,7 +1926,7 @@ private fun NoteViewScreen(
                 if (isEditing) {
                     if (selectedCollections.isNotEmpty()) NoteCollectionChips(selectedCollections.toList()) { selectedCollections -= it }
                     else Text("Пока нет выбранных коллекций", modifier = Modifier.fillMaxWidth(), color = NodaThemeState.resolve(Color(0xFFA48F80)), fontSize = 12.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                } else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                } else FlowChipRow(gap = 8.dp) {
                     selectedCollections.forEach { CollectionPill(it) }
                 }
                 if (isEditing || selectedLinks.isNotEmpty() || relatedNotes.isNotEmpty()) {
@@ -1721,6 +1982,11 @@ private fun NoteViewScreen(
                 ) {
                     Box(Modifier.align(Alignment.CenterHorizontally).padding(top = 12.dp, bottom = 22.dp).size(width = 42.dp, height = 5.dp).clip(CircleShape).background(NodaThemeState.resolve(Color(0xFFD4C3B4))))
                     Text("Действия с заметкой", color = Ink, fontSize = 30.sp, fontFamily = FontFamily.Serif, modifier = Modifier.padding(bottom = 22.dp))
+                    NoteActionRow(Icons.AutoMirrored.Filled.Chat, "Обсудить с AI") {
+                        showActions = false
+                        onDiscussWithAi(note)
+                    }
+                    NoteActionDivider()
                     NoteActionRow(Icons.Filled.IosShare, "Поделиться") {
                         val send = Intent(Intent.ACTION_SEND).apply {
                             type = "text/plain"
@@ -1770,7 +2036,7 @@ private fun RelatedNoteCard(
     modifier: Modifier = Modifier
 ) {
     Column(
-        modifier = modifier.heightIn(min = 112.dp)
+        modifier = modifier.height(118.dp)
             .clip(RoundedCornerShape(16.dp)).background(NodaThemeState.resolve(Color(0xFFFFFAF5)))
             .border(1.dp, CardBorder, RoundedCornerShape(16.dp))
             .clickable(onClick = onClick).padding(14.dp)
@@ -1793,9 +2059,8 @@ private fun RelatedNoteCard(
                 ) { Text("×", color = MutedInk, fontSize = 19.sp, lineHeight = 20.sp) }
             }
         }
-        Spacer(Modifier.height(7.dp))
-        Spacer(Modifier.height(7.dp))
-        Text(note.collection, color = MutedInk, fontSize = 12.sp)
+        Spacer(Modifier.weight(1f))
+        Text(note.collection, color = MutedInk, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -1808,9 +2073,18 @@ private fun CollectionPill(label: String) {
 }
 
 private val collectionPalette = listOf(
-    NodaThemeState.resolve(Color(0xFFEBD6C8)), NodaThemeState.resolve(Color(0xFFE9E6D0)), NodaThemeState.resolve(Color(0xFFD4E3DF)),
-    NodaThemeState.resolve(Color(0xFFE2DAE8)), NodaThemeState.resolve(Color(0xFFD8E5D9)), NodaThemeState.resolve(Color(0xFFE8D9C9)), NodaThemeState.resolve(Color(0xFFD7E1EC))
+    Color(0xFFEBD6C8), Color(0xFFE9E6D0), Color(0xFFD4E3DF),
+    Color(0xFFE2DAE8), Color(0xFFD8E5D9), Color(0xFFE8D9C9), Color(0xFFD7E1EC)
 )
+
+private fun resolveCollectionColor(color: Color): Color {
+    if (!NodaThemeState.darkMode) return color
+    val hsv = FloatArray(3)
+    android.graphics.Color.colorToHSV(color.toArgb(), hsv)
+    val darkValue = (hsv[2] * 0.34f).coerceIn(0.20f, 0.34f)
+    val darkSaturation = (hsv[1] * 1.25f).coerceIn(0.10f, 0.45f)
+    return Color.hsv(hsv[0], darkSaturation, darkValue, color.alpha)
+}
 
 private data class CreatedCollection(
     val name: String,
@@ -1838,7 +2112,7 @@ private fun CollectionEditorScreen(
 
     Box(Modifier.fillMaxSize().background(Paper)) {
         BackgroundArt()
-        Column(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().imePadding()) {
             Row(
                 Modifier.fillMaxWidth()
                     .padding(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding())
@@ -1850,7 +2124,7 @@ private fun CollectionEditorScreen(
                     Text("  Коллекции", color = SoftTerracotta, fontSize = 14.sp)
                 }
                 Spacer(Modifier.weight(1f))
-                Text("СОХРАНИТЬ", Modifier.clickable { onSave(title.trim(), description.trim(), selectedColor, patternSeed, selectedNoteTitles) }.padding(8.dp), color = NodaThemeState.resolve(Color(0xFFB96859)), fontSize = 11.sp, letterSpacing = 1.2.sp, fontWeight = FontWeight.Medium)
+                Text("СОХРАНИТЬ", Modifier.clickable { onSave(title.trim(), description.trim(), selectedColor, patternSeed, selectedNoteTitles) }.padding(8.dp), color = AccentStrong, fontSize = 11.sp, letterSpacing = 1.2.sp, fontWeight = FontWeight.Medium)
             }
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 18.dp)) {
                 Column(Modifier.fillMaxWidth().padding(top = 12.dp)) {
@@ -1861,7 +2135,8 @@ private fun CollectionEditorScreen(
                         modifier = Modifier.fillMaxWidth()
                     )
                     Spacer(Modifier.height(6.dp))
-                    Text("$date · ${title.length + description.length} символов", color = NodaThemeState.resolve(Color(0xFF8C796D)), fontSize = 11.sp)
+                    val totalChars = title.length + description.length
+                    Text("$date · $totalChars ${pluralRu(totalChars, "символ", "символа", "символов")}", color = NodaThemeState.resolve(Color(0xFF8C796D)), fontSize = 11.sp)
                     Spacer(Modifier.height(16.dp))
                     BasicTextField(
                         value = description, onValueChange = { description = it },
@@ -1875,8 +2150,9 @@ private fun CollectionEditorScreen(
                 Spacer(Modifier.height(12.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     collectionPalette.forEach { color ->
-                        Box(Modifier.size(39.dp).clip(CircleShape).background(color)
-                            .border(if (color == selectedColor) 2.dp else 1.dp, if (color == selectedColor) NodaThemeState.resolve(Color(0xFFB96859)) else CardBorder, CircleShape)
+                        val displayColor = resolveCollectionColor(color)
+                        Box(Modifier.size(39.dp).clip(CircleShape).background(displayColor)
+                            .border(if (color == selectedColor) 2.dp else 1.dp, if (color == selectedColor) AccentStrong else CardBorder, CircleShape)
                             .clickable { selectedColor = color }, contentAlignment = Alignment.Center) {
                             if (color == selectedColor) Canvas(Modifier.size(13.dp)) {
                                 drawLine(Ink, Offset(size.width * .15f, size.height * .52f), Offset(size.width * .42f, size.height * .78f), 1.7.dp.toPx(), StrokeCap.Round)
@@ -1899,8 +2175,8 @@ private fun CollectionEditorScreen(
                             .border(1.dp, CardBorder, RoundedCornerShape(18.dp)).padding(horizontal = 11.dp, vertical = 7.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Filled.Refresh, contentDescription = null, tint = NodaThemeState.resolve(Color(0xFFB96859)), modifier = Modifier.size(14.dp))
-                        Text("  Другой узор", color = NodaThemeState.resolve(Color(0xFF9B6255)), fontSize = 11.sp)
+                        Icon(Icons.Filled.Refresh, contentDescription = null, tint = AccentStrong, modifier = Modifier.size(14.dp))
+                        Text("  Другой узор", color = AccentStrong, fontSize = 11.sp)
                     }
                 }
                 Spacer(Modifier.height(9.dp))
@@ -1983,8 +2259,8 @@ private fun HsvColorPickerDialog(initial: Color, onDismiss: () -> Unit, onSelect
 
 @Composable
 private fun nodaSliderColors() = androidx.compose.material3.SliderDefaults.colors(
-    thumbColor = NodaThemeState.resolve(Color(0xFFB96859)),
-    activeTrackColor = NodaThemeState.resolve(Color(0xFFB96859)),
+    thumbColor = AccentStrong,
+    activeTrackColor = AccentStrong,
     inactiveTrackColor = NodaThemeState.resolve(Color(0xFFE7D8CC)),
     activeTickColor = NodaThemeState.resolve(Color(0xFFFFF8F1)),
     inactiveTickColor = NodaThemeState.resolve(Color(0xFFBFAE9F))
@@ -1995,6 +2271,7 @@ private fun CollectionsScreen(
     notes: List<NotePreview>,
     extraCollections: List<CreatedCollection> = emptyList(),
     deletedNames: Set<String> = emptySet(),
+    profileInitial: String = "И",
     onOpenCollection: (CreatedCollection) -> Unit,
     onAvatarClick: () -> Unit,
     modifier: Modifier = Modifier
@@ -2031,7 +2308,7 @@ private fun CollectionsScreen(
                 .padding(horizontal = 20.dp)
         ) {
             Spacer(Modifier.height(20.dp))
-            MainScreenHeader("КОЛЛЕКЦИИ", onAvatarClick = onAvatarClick)
+            MainScreenHeader("КОЛЛЕКЦИИ", profileInitial = profileInitial, onAvatarClick = onAvatarClick)
             Spacer(Modifier.height(20.dp))
             Box {
                 Row(
@@ -2092,6 +2369,8 @@ private fun CollectionViewScreen(
 ) {
     var showActions by remember { mutableStateOf(false) }
     val context = LocalContext.current
+    val displayColor = resolveCollectionColor(collection.color)
+    BackHandler(enabled = showActions) { showActions = false }
     Column(Modifier.fillMaxSize()) {
         Row(
             Modifier.fillMaxWidth()
@@ -2116,10 +2395,10 @@ private fun CollectionViewScreen(
             item {
                 Column(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(25.dp))
-                        .background(collection.color).border(1.dp, collection.color.copy(alpha = .8f), RoundedCornerShape(25.dp))
+                        .background(displayColor).border(1.dp, displayColor.copy(alpha = .8f), RoundedCornerShape(25.dp))
                 ) {
                     Canvas(Modifier.fillMaxWidth().height(190.dp).padding(horizontal = 14.dp, vertical = 8.dp)) {
-                        drawCollectionPattern(collection.color, collection.patternSeed)
+                        drawCollectionPattern(displayColor, collection.patternSeed, NodaThemeState.darkMode)
                     }
                     Column(Modifier.padding(start = 20.dp, end = 20.dp, bottom = 18.dp)) {
                         Text("КОЛЛЕКЦИЯ", color = NodaThemeState.resolve(Color(0xFF71847C)), fontSize = 10.sp, letterSpacing = 1.5.sp)
@@ -2200,14 +2479,23 @@ private data class Quadruple<A, B, C, D>(val first: A, val second: B, val third:
 private fun stablePatternSeed(value: String): Int = value.hashCode() * 31 + 0x4E4F4441
 private fun Random.range(from: Float, until: Float): Float = from + (until - from) * nextFloat()
 
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawCollectionPattern(color: Color, seed: Int) {
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawCollectionPattern(color: Color, seed: Int, darkMode: Boolean = false) {
     val random = Random(seed)
-    val ink = Color(
-        red = (color.red * .59f).coerceIn(0f, 1f),
-        green = (color.green * .59f).coerceIn(0f, 1f),
-        blue = (color.blue * .59f).coerceIn(0f, 1f),
-        alpha = .3f
-    )
+    val ink = if (darkMode) {
+        Color(
+            red = (color.red + (1f - color.red) * 0.45f).coerceIn(0f, 1f),
+            green = (color.green + (1f - color.green) * 0.45f).coerceIn(0f, 1f),
+            blue = (color.blue + (1f - color.blue) * 0.45f).coerceIn(0f, 1f),
+            alpha = .28f
+        )
+    } else {
+        Color(
+            red = (color.red * .59f).coerceIn(0f, 1f),
+            green = (color.green * .59f).coerceIn(0f, 1f),
+            blue = (color.blue * .59f).coerceIn(0f, 1f),
+            alpha = .3f
+        )
+    }
     val w = size.width
     val h = size.height
     val center = Offset(w * random.range(.43f, .8f), h * random.range(.18f, .6f))
@@ -2351,16 +2639,17 @@ private fun CollectionCard(
     modifier: Modifier = Modifier,
     onClick: () -> Unit = {}
 ) {
+    val displayColor = resolveCollectionColor(color)
     Box(
-        modifier = modifier.height(140.dp).clip(RoundedCornerShape(24.dp)).background(color)
-            .border(1.dp, color.copy(alpha = .88f), RoundedCornerShape(24.dp))
+        modifier = modifier.height(140.dp).clip(RoundedCornerShape(24.dp)).background(displayColor)
+            .border(1.dp, displayColor.copy(alpha = .88f), RoundedCornerShape(24.dp))
             .clickable(onClick = onClick)
     ) {
-        Canvas(Modifier.fillMaxSize()) { drawCollectionPattern(color, patternSeed) }
+        Canvas(Modifier.fillMaxSize()) { drawCollectionPattern(displayColor, patternSeed, NodaThemeState.darkMode) }
         Column(Modifier.align(Alignment.BottomStart).padding(horizontal = 16.dp, vertical = 14.dp)) {
             Text(name, color = Ink, fontSize = 25.sp, lineHeight = 29.sp, fontFamily = FontFamily.Serif, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.height(3.dp))
-            Text("$noteCount ${if (noteCount == 1) "заметка" else if (noteCount in 2..4) "заметки" else "заметок"}", color = NodaThemeState.resolve(Color(0xFF76675D)), fontSize = 13.sp)
+            Text("$noteCount ${pluralRu(noteCount, "заметка", "заметки", "заметок")}", color = NodaThemeState.resolve(Color(0xFF76675D)), fontSize = 13.sp)
         }
     }
 }
@@ -2371,10 +2660,61 @@ private data class AiChatPreview(
     val messages: Int,
     val question: String = "О чём я чаще всего пишу?",
     val answer: String = "В твоих заметках повторяются темы идей, чтения и планирования.",
-    val daysAgo: Int = 0
+    val daysAgo: Int = 0,
+    val history: List<AiMessage> = emptyList(),
+    val id: String = java.util.UUID.randomUUID().toString()
 )
 private data class AiMessage(val text: String, val fromUser: Boolean, val reaction: Int = 0)
 private data class AiPendingRetry(val history: List<AiMessage>, val replaceIndex: Int?)
+
+private fun AiChatPreview.toJson(): JSONObject = JSONObject().apply {
+    put("id", id)
+    put("title", title)
+    put("date", date)
+    put("messages", messages)
+    put("question", question)
+    put("answer", answer)
+    put("daysAgo", daysAgo)
+    put("history", JSONArray().apply {
+        history.forEach { msg ->
+            put(JSONObject().put("text", msg.text).put("fromUser", msg.fromUser).put("reaction", msg.reaction))
+        }
+    })
+}
+
+private fun aiChatFromJson(json: JSONObject): AiChatPreview {
+    val historyArray = json.optJSONArray("history")
+    val parsedHistory = if (historyArray != null) {
+        List(historyArray.length()) { index ->
+            val obj = historyArray.getJSONObject(index)
+            AiMessage(
+                text = obj.optString("text"),
+                fromUser = obj.optBoolean("fromUser"),
+                reaction = obj.optInt("reaction", 0)
+            )
+        }
+    } else emptyList()
+    return AiChatPreview(
+        title = json.optString("title", "Чат"),
+        date = json.optString("date", "Сегодня"),
+        messages = json.optInt("messages", parsedHistory.size),
+        question = json.optString("question"),
+        answer = json.optString("answer"),
+        daysAgo = json.optInt("daysAgo"),
+        history = parsedHistory,
+        id = json.optString("id").ifBlank { java.util.UUID.randomUUID().toString() }
+    )
+}
+
+private fun loadInitialAiChats(prefs: SharedPreferences): List<AiChatPreview> {
+    val saved = runCatching {
+        val array = JSONArray(prefs.getString(PREF_AI_CHATS, "[]"))
+        List(array.length()) { index -> aiChatFromJson(array.getJSONObject(index)) }
+    }.getOrDefault(emptyList())
+    if (saved.isNotEmpty() || prefs.getBoolean(PREF_AI_CHATS_SEEDED, false)) return saved
+    prefs.edit().putBoolean(PREF_AI_CHATS_SEEDED, true).apply()
+    return aiChatPreviews
+}
 
 private val aiChatPreviews = listOf(
     AiChatPreview(
@@ -2404,7 +2744,16 @@ private val aiChatPreviews = listOf(
 )
 
 @Composable
-private fun AiHomeScreen(onNewChat: () -> Unit, onOpenChat: (AiChatPreview) -> Unit, onAvatarClick: () -> Unit, modifier: Modifier = Modifier) {
+private fun AiHomeScreen(
+    chats: List<AiChatPreview>,
+    profileInitial: String = "И",
+    onNewChat: () -> Unit,
+    onOpenChat: (AiChatPreview) -> Unit,
+    onRenameChat: (AiChatPreview, String) -> Unit,
+    onDeleteChat: (AiChatPreview) -> Unit,
+    onAvatarClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
     var query by remember { mutableStateOf("") }
     var showFilters by remember { mutableStateOf(false) }
     var selectedStartDate by remember { mutableStateOf<Long?>(null) }
@@ -2413,10 +2762,10 @@ private fun AiHomeScreen(onNewChat: () -> Unit, onOpenChat: (AiChatPreview) -> U
     var draftEndDate by remember { mutableStateOf<Long?>(null) }
     var selectedMessageRange by remember { mutableStateOf("Любое количество") }
     var draftMessageRange by remember { mutableStateOf(selectedMessageRange) }
-    val chats = remember { mutableStateListOf<AiChatPreview>().apply { addAll(aiChatPreviews) } }
     var renameChat by remember { mutableStateOf<AiChatPreview?>(null) }
     var renameValue by remember { mutableStateOf("") }
     var deleteChat by remember { mutableStateOf<AiChatPreview?>(null) }
+    BackHandler(enabled = showFilters) { showFilters = false }
     val visibleChats = chats.filter { chat ->
         val chatDate = utcTodayStartMillis() - chat.daysAgo * MILLIS_PER_DAY
         val matchesDate = (selectedStartDate == null || chatDate >= selectedStartDate!!) &&
@@ -2432,10 +2781,11 @@ private fun AiHomeScreen(onNewChat: () -> Unit, onOpenChat: (AiChatPreview) -> U
     Column(
         modifier = modifier
             .padding(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding())
+            .imePadding()
     ) {
         Column(Modifier.padding(horizontal = 20.dp)) {
             Spacer(Modifier.height(20.dp))
-            MainScreenHeader("AI", onAvatarClick = onAvatarClick)
+            MainScreenHeader("AI", profileInitial = profileInitial, onAvatarClick = onAvatarClick)
             Spacer(Modifier.height(20.dp))
             Text("История чатов", color = Ink, fontSize = 27.sp, fontFamily = FontFamily.Serif)
             Spacer(Modifier.height(14.dp))
@@ -2506,8 +2856,7 @@ private fun AiHomeScreen(onNewChat: () -> Unit, onOpenChat: (AiChatPreview) -> U
             },
             confirmButton = {
                 TextButton(onClick = {
-                    val index = chats.indexOf(chat)
-                    if (index >= 0 && renameValue.isNotBlank()) chats[index] = chat.copy(title = renameValue.trim())
+                    if (renameValue.isNotBlank()) onRenameChat(chat, renameValue.trim())
                     renameChat = null
                 }) { Text("Сохранить", color = Ink) }
             },
@@ -2521,7 +2870,7 @@ private fun AiHomeScreen(onNewChat: () -> Unit, onOpenChat: (AiChatPreview) -> U
             title = { Text("Удалить чат?", color = Ink) },
             text = { Text("«${chat.title}» будет удалён из истории.", color = MutedInk) },
             confirmButton = {
-                TextButton(onClick = { chats.remove(chat); deleteChat = null }) {
+                TextButton(onClick = { onDeleteChat(chat); deleteChat = null }) {
                     Text("Удалить", color = NodaThemeState.resolve(Color(0xFFB96859)))
                 }
             },
@@ -2599,7 +2948,14 @@ private fun ChatFiltersScreen(
                 .height(54.dp).clip(RoundedCornerShape(16.dp)).background(NodaThemeState.resolve(Color(0xFF373331)))
                 .clickable(onClick = onApply),
             contentAlignment = Alignment.Center
-        ) { Text("Показать чаты", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Medium) }
+        ) {
+            Text(
+                "Показать чаты",
+                color = if (NodaThemeState.darkMode) Color(0xFF231F1D) else Color.White,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Medium
+            )
+        }
         if (showDatePicker) {
             val russianConfiguration = Configuration(LocalConfiguration.current).apply {
                 setLocale(Locale.forLanguageTag("ru"))
@@ -2614,7 +2970,7 @@ private fun ChatFiltersScreen(
                 navigationContentColor = Ink,
                 dayContentColor = Ink,
                 selectedDayContainerColor = NodaThemeState.resolve(Color(0xFF373331)),
-                selectedDayContentColor = Color.White,
+                selectedDayContentColor = if (NodaThemeState.darkMode) Color(0xFF231F1D) else Color.White,
                 dayInSelectionRangeContainerColor = NodaThemeState.resolve(Color(0xFFE8E1D9)),
                 dayInSelectionRangeContentColor = Ink,
                 todayDateBorderColor = NodaThemeState.resolve(Color(0xFF8A7568)),
@@ -2662,34 +3018,62 @@ private fun ChatFiltersScreen(
 }
 
 @Composable
-private fun AiChatScreen(chat: AiChatPreview?, notes: List<NotePreview>, onBack: () -> Unit, onNewChat: () -> Unit, resetKey: Int, modifier: Modifier = Modifier) {
-    var message by remember(chat, resetKey) { mutableStateOf("") }
-    var showHelp by remember(chat, resetKey) { mutableStateOf(false) }
-    var isSending by remember(chat, resetKey) { mutableStateOf(false) }
-    var requestError by remember(chat, resetKey) { mutableStateOf<String?>(null) }
-    var pendingRetry by remember(chat, resetKey) { mutableStateOf<AiPendingRetry?>(null) }
+private fun AiChatScreen(
+    chat: AiChatPreview?,
+    notes: List<NotePreview>,
+    focusedNote: NotePreview? = null,
+    onBack: () -> Unit,
+    onNewChat: () -> Unit,
+    onSaveConversation: (List<AiMessage>) -> Unit = {},
+    onSaveAsNote: (String, String) -> Unit = { _, _ -> },
+    resetKey: Int,
+    modifier: Modifier = Modifier
+) {
+    var message by remember(resetKey) { mutableStateOf("") }
+    var showHelp by remember(resetKey) { mutableStateOf(false) }
+    var isSending by remember(resetKey) { mutableStateOf(false) }
+    var requestError by remember(resetKey) { mutableStateOf<String?>(null) }
+    var pendingRetry by remember(resetKey) { mutableStateOf<AiPendingRetry?>(null) }
     val context = LocalContext.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
-    val conversation = remember(chat, resetKey) {
+    val conversation = remember(resetKey) {
         mutableStateListOf<AiMessage>().apply {
             if (chat != null) {
-                add(AiMessage(chat.question, true))
-                add(AiMessage(chat.answer, false))
+                if (chat.history.isNotEmpty()) {
+                    addAll(chat.history)
+                } else {
+                    if (chat.question.isNotBlank()) add(AiMessage(chat.question, true))
+                    if (chat.answer.isNotBlank()) add(AiMessage(chat.answer, false))
+                }
             }
         }
     }
-    val examples = listOf(
-        "О чём я чаще всего пишу?",
-        "Найди заметки про дизайн",
-        "Какие идеи можно объединить?"
-    )
+    val examples = remember(focusedNote?.id) {
+        if (focusedNote != null) {
+            listOf(
+                "Сделай короткую выжимку из заметки «${focusedNote.title}»",
+                "Выдели основные задачи и шаги из заметки «${focusedNote.title}»",
+                "Что можно дополнить или уточнить в заметке «${focusedNote.title}»?"
+            )
+        } else {
+            listOf(
+                "О чём я чаще всего пишу?",
+                "Найди заметки про дизайн",
+                "Какие идеи можно объединить?"
+            )
+        }
+    }
     fun requestAnswer(history: List<AiMessage>, replaceIndex: Int? = null) {
         if (isSending) return
         isSending = true
         requestError = null
         pendingRetry = null
         val requestHistory = history.map { AiRequestMessage(if (it.fromUser) "user" else "assistant", it.text) }
-        val notesSnapshot = notes.toList()
+        val notesSnapshot = if (focusedNote != null) {
+            listOf(focusedNote) + notes.filterNot { it.id == focusedNote.id }
+        } else {
+            notes.toList()
+        }
         scope.launch {
             try {
                 val answer = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -2698,6 +3082,7 @@ private fun AiChatScreen(chat: AiChatPreview?, notes: List<NotePreview>, onBack:
                 val response = AiMessage(answer, false)
                 if (replaceIndex != null && replaceIndex in conversation.indices) conversation[replaceIndex] = response
                 else conversation.add(response)
+                onSaveConversation(conversation.toList())
             } catch (error: Exception) {
                 pendingRetry = AiPendingRetry(history, replaceIndex)
                 requestError = if (error is java.io.IOException) {
@@ -2714,8 +3099,13 @@ private fun AiChatScreen(chat: AiChatPreview?, notes: List<NotePreview>, onBack:
         val trimmed = text.trim()
         if (trimmed.isEmpty() || isSending) return
         conversation.add(AiMessage(trimmed, true))
+        onSaveConversation(conversation.toList())
         message = ""
         requestAnswer(conversation.toList())
+    }
+    val chatScrollState = rememberScrollState()
+    LaunchedEffect(conversation.size, isSending) {
+        chatScrollState.animateScrollTo(chatScrollState.maxValue)
     }
     Column(
         modifier = modifier
@@ -2748,18 +3138,42 @@ private fun AiChatScreen(chat: AiChatPreview?, notes: List<NotePreview>, onBack:
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(chatScrollState)
                 .padding(horizontal = 20.dp, vertical = 18.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             if (conversation.isEmpty()) {
-                Text("Чем могу помочь?", color = Ink, fontSize = 27.sp, lineHeight = 32.sp, fontFamily = FontFamily.Serif)
                 Text(
-                    "Как работает AI?",
-                    color = NodaThemeState.resolve(Color(0xFFB96859)),
-                    fontSize = 14.sp,
-                    modifier = Modifier.clickable { showHelp = true }.padding(vertical = 3.dp)
+                    if (focusedNote != null) "Обсудим заметку" else "Чем могу помочь?",
+                    color = Ink,
+                    fontSize = 27.sp,
+                    lineHeight = 32.sp,
+                    fontFamily = FontFamily.Serif
                 )
+                if (focusedNote != null) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(NodaThemeState.resolve(Color(0xFFFFFAF5)))
+                            .border(1.dp, CardBorder, RoundedCornerShape(14.dp))
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
+                        Text(
+                            "Заметка: ${focusedNote.title}",
+                            color = MutedInk,
+                            fontSize = 13.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                } else {
+                    Text(
+                        "Как работает AI?",
+                        color = AccentStrong,
+                        fontSize = 14.sp,
+                        modifier = Modifier.clickable { showHelp = true }.padding(vertical = 3.dp)
+                    )
+                }
                 Spacer(Modifier.height(8.dp))
                 Text("Можно спросить", color = MutedInk, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                 examples.forEach { example ->
@@ -2805,12 +3219,23 @@ private fun AiChatScreen(chat: AiChatPreview?, notes: List<NotePreview>, onBack:
                             AiMessageAction(Icons.Filled.ContentCopy, "Скопировать") {
                                 val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as ClipboardManager
                                 clipboard.setPrimaryClip(ClipData.newPlainText("Ответ AI", item.text))
+                                Toast.makeText(context, "Ответ скопирован", Toast.LENGTH_SHORT).show()
+                            }
+                            AiMessageAction(Icons.AutoMirrored.Filled.NoteAdd, "Сохранить в заметки") {
+                                val prevUserQuestion = conversation.take(index).lastOrNull { it.fromUser }?.text.orEmpty()
+                                val titleCandidate = prevUserQuestion.lineSequence().firstOrNull().orEmpty().trim()
+                                    .ifBlank { item.text.lineSequence().firstOrNull().orEmpty().removePrefix("#").trim() }
+                                    .take(60)
+                                onSaveAsNote(titleCandidate, item.text)
+                                Toast.makeText(context, "Сохранено в заметки", Toast.LENGTH_SHORT).show()
                             }
                             AiMessageAction(Icons.Filled.ThumbUp, "Полезно", selected = item.reaction == 1) {
                                 conversation[index] = item.copy(reaction = if (item.reaction == 1) 0 else 1)
+                                onSaveConversation(conversation.toList())
                             }
                             AiMessageAction(Icons.Filled.ThumbDown, "Не полезно", selected = item.reaction == -1) {
                                 conversation[index] = item.copy(reaction = if (item.reaction == -1) 0 else -1)
+                                onSaveConversation(conversation.toList())
                             }
                             AiMessageAction(Icons.Filled.Refresh, "Перегенерировать") {
                                 requestAnswer(conversation.take(index), replaceIndex = index)
@@ -2839,8 +3264,8 @@ private fun AiChatScreen(chat: AiChatPreview?, notes: List<NotePreview>, onBack:
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
                 .padding(horizontal = 14.dp, vertical = 10.dp)
-                .padding(bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding())
                 .clip(RoundedCornerShape(24.dp))
                 .background(NodaThemeState.resolve(Color(0xFFFFFAF5)))
                 .border(1.dp, CardBorder, RoundedCornerShape(24.dp))
@@ -2865,15 +3290,23 @@ private fun AiChatScreen(chat: AiChatPreview?, notes: List<NotePreview>, onBack:
                     .clickable(enabled = !isSending) { submit(message) },
                 contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Filled.ArrowUpward, contentDescription = "Отправить", tint = NodaThemeState.resolve(Color(0xFFE8C9BF)), modifier = Modifier.size(20.dp))
+                Icon(Icons.Filled.ArrowUpward, contentDescription = "Отправить", tint = Color.White, modifier = Modifier.size(20.dp))
             }
         }
     }
     if (showHelp) {
         AlertDialog(
             onDismissRequest = { showHelp = false },
-            title = { Text("Справка по AI", color = Ink) },
-            text = { Text("Справка появится позже.", color = MutedInk) },
+            title = { Text("Как работает AI", color = Ink) },
+            text = {
+                Text(
+                    "AI использует ваши заметки как контекст для ответов в чате и поиска по смыслу.\n\n" +
+                        "Помощник не изменяет и не удаляет заметки без вашего действия. Для работы нужен интернет и настроенный ключ Cloud.ru.",
+                    color = MutedInk,
+                    fontSize = 14.sp,
+                    lineHeight = 20.sp
+                )
+            },
             confirmButton = { TextButton(onClick = { showHelp = false }) { Text("Понятно", color = Ink) } },
             containerColor = NodaThemeState.resolve(Color(0xFFFFFAF5))
         )
@@ -2994,7 +3427,7 @@ private fun AiChatCard(chat: AiChatPreview, onOpen: () -> Unit, onRename: () -> 
                 overflow = TextOverflow.Ellipsis
             )
             Spacer(Modifier.height(6.dp))
-            Text("${chat.date} · ${chat.messages} сообщений", color = MutedInk, fontSize = 13.sp)
+            Text("${chat.date} · ${chat.messages} ${pluralRu(chat.messages, "сообщение", "сообщения", "сообщений")}", color = MutedInk, fontSize = 13.sp)
         }
         Box {
             Box(
@@ -3033,7 +3466,7 @@ private fun AiChatCard(chat: AiChatPreview, onOpen: () -> Unit, onRename: () -> 
 }
 
 @Composable
-private fun MainScreenHeader(title: String, onAvatarClick: () -> Unit) {
+private fun MainScreenHeader(title: String, profileInitial: String = "И", onAvatarClick: () -> Unit) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -3056,7 +3489,7 @@ private fun MainScreenHeader(title: String, onAvatarClick: () -> Unit) {
                 .border(1.dp, NodaThemeState.resolve(Color(0xFFD8C5B4)), CircleShape),
             contentAlignment = Alignment.Center
         ) {
-            Text("И", color = NodaThemeState.resolve(Color(0xFF6D5142)), fontSize = 19.sp, fontFamily = FontFamily.Serif)
+            Text(profileInitial, color = NodaThemeState.resolve(Color(0xFF6D5142)), fontSize = 19.sp, fontFamily = FontFamily.Serif)
         }
     }
 }
@@ -3066,12 +3499,10 @@ private fun SettingsScreen(
     page: String?,
     onOpenPage: (String) -> Unit,
     onBack: () -> Unit,
+    profileName: String,
+    onProfileNameChange: (String) -> Unit,
     aiSearchEnabled: Boolean,
     onAiSearchChange: (Boolean) -> Unit,
-    aiRelatedEnabled: Boolean,
-    onAiRelatedChange: (Boolean) -> Unit,
-    aiCollectionsEnabled: Boolean,
-    onAiCollectionsChange: (Boolean) -> Unit,
     notesColumns: Int,
     onNotesColumnsChange: (Int) -> Unit,
     themeChoice: String,
@@ -3080,10 +3511,6 @@ private fun SettingsScreen(
     onTextScaleChange: (Float) -> Unit,
     accentChoice: String,
     onAccentChange: (String) -> Unit,
-    noteRemindersEnabled: Boolean,
-    onNoteRemindersChange: (Boolean) -> Unit,
-    aiNotificationsEnabled: Boolean,
-    onAiNotificationsChange: (Boolean) -> Unit,
     dataMessage: String?,
     onImport: () -> Unit,
     onExport: (String) -> Unit,
@@ -3092,6 +3519,8 @@ private fun SettingsScreen(
 ) {
     val horizontal = 20.dp
     var selectedExportFormat by remember { mutableStateOf("Markdown (.md)") }
+    val profileInitial = profileName.trim().firstOrNull()?.uppercase() ?: "И"
+    val displayProfileName = profileName.trim().ifBlank { "Локальный профиль" }
     Column(modifier = modifier.fillMaxSize()) {
         Column(
             modifier = Modifier.fillMaxWidth()
@@ -3116,14 +3545,15 @@ private fun SettingsScreen(
             }
         }
         Column(
-            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = horizontal).padding(bottom = 24.dp),
+            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = horizontal).padding(
+                bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + if (page == null) 84.dp else 24.dp
+            ),
             verticalArrangement = Arrangement.spacedBy(11.dp)
         ) {
             if (page == null) {
-                SettingsAccountEntry { onOpenPage("Аккаунт") }
-                SettingsEntry("AI", "Чат и подсказки", IconKind.Spark) { onOpenPage("AI") }
-                SettingsEntry("Внешний вид", "Тема, текст и раскладка заметок", IconKind.Collection) { onOpenPage("Внешний вид") }
-                SettingsEntry("Уведомления", "Напоминания и уведомления AI", IconKind.Calendar) { onOpenPage("Уведомления") }
+                SettingsAccountEntry(profileInitial, displayProfileName) { onOpenPage("Аккаунт") }
+                SettingsEntry("AI", "Поиск по смыслу и подключение", IconKind.Spark) { onOpenPage("AI") }
+                SettingsEntry("Внешний вид", "Тема, текст, акцент и раскладка", IconKind.Collection) { onOpenPage("Внешний вид") }
                 SettingsEntry("Данные", "Импорт, экспорт и очистка", IconKind.Settings) { onOpenPage("Данные") }
                 SettingsEntry("О приложении", "Версия и информация о Noda", IconKind.AiChat) { onOpenPage("О приложении") }
             } else when (page) {
@@ -3140,30 +3570,66 @@ private fun SettingsScreen(
                                 .border(1.dp, NodaThemeState.resolve(Color(0xFFD8C5B4)), CircleShape),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text("И", color = NodaThemeState.resolve(Color(0xFF6D5142)), fontSize = 23.sp, fontFamily = FontFamily.Serif)
+                            Text(profileInitial, color = NodaThemeState.resolve(Color(0xFF6D5142)), fontSize = 23.sp, fontFamily = FontFamily.Serif)
                         }
                         Column(Modifier.padding(start = 14.dp)) {
-                            Text("Локальный профиль", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                            Text(displayProfileName, color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Medium)
                             Spacer(Modifier.height(4.dp))
                             Text("Данные хранятся на этом устройстве", color = MutedInk, fontSize = 13.sp)
                         }
                     }
+                    SettingsGroupTitle("Имя профиля")
+                    Box(
+                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
+                            .background(NodaThemeState.resolve(Color(0xFFFFFAF5)).copy(alpha = 0.9f))
+                            .border(1.dp, CardBorder, RoundedCornerShape(18.dp))
+                            .padding(horizontal = 16.dp, vertical = 15.dp)
+                    ) {
+                        if (profileName.isEmpty()) {
+                            Text("Введите имя...", color = MutedInk, fontSize = 15.sp)
+                        }
+                        BasicTextField(
+                            value = profileName,
+                            onValueChange = { if (it.length <= 40) onProfileNameChange(it) },
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.bodyLarge.copy(color = Ink, fontSize = 15.sp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                 }
                 "AI" -> {
-                    Text("Выберите, какие функции AI доступны в приложении.", color = MutedInk, fontSize = 14.sp, lineHeight = 20.sp)
+                    Text("Управление AI-функциями в приложении.", color = MutedInk, fontSize = 14.sp, lineHeight = 20.sp)
                     SettingsSwitchRow("Поиск с AI", "Искать заметки по смыслу", aiSearchEnabled, onAiSearchChange)
-                    SettingsSwitchRow("Связанные заметки", "Подсказки о похожих заметках", aiRelatedEnabled, onAiRelatedChange)
-                    SettingsSwitchRow("Рекомендации коллекций", "Подбор коллекции для заметок", aiCollectionsEnabled, onAiCollectionsChange)
+                    val apiConfigured = BuildConfig.CLOUD_RU_API_KEY.isNotBlank()
+                    SettingsInfoRow("Подключение", if (apiConfigured) "Cloud.ru подключён" else "Ключ не задан")
+                    SettingsInfoRow("Модель", "GigaChat")
                 }
                 "Внешний вид" -> {
                     SettingsGroupTitle("Тема")
                     SettingsChoiceRow(listOf("Светлая", "Системная", "Тёмная"), themeChoice, onThemeChange)
-                    SettingsGroupTitle("Размер текста")
-                    Text("${(textScale * 100).toInt()}%", color = MutedInk, fontSize = 14.sp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Размер текста", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text("${(textScale * 100).toInt()}%", color = MutedInk, fontSize = 14.sp)
+                            if (kotlin.math.abs(textScale - 1f) > 0.01f) {
+                                Text(
+                                    "Сбросить",
+                                    color = AccentStrong,
+                                    fontSize = 13.sp,
+                                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { onTextScaleChange(1f) }.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
                     Slider(
                         value = textScale,
                         onValueChange = onTextScaleChange,
                         valueRange = 0.85f..1.25f,
+                        steps = 7,
                         colors = SliderDefaults.colors(
                             thumbColor = SoftTerracotta,
                             activeTrackColor = SoftTerracotta,
@@ -3178,10 +3644,6 @@ private fun SettingsScreen(
                     Text("Количество карточек в строке", color = MutedInk, fontSize = 14.sp)
                     SettingsChoiceRow(listOf("1", "2", "3"), notesColumns.toString()) { onNotesColumnsChange(it.toInt()) }
                 }
-                "Уведомления" -> {
-                    SettingsSwitchRow("Напоминания о заметках", "Напоминать вернуться к заметкам", noteRemindersEnabled, onNoteRemindersChange)
-                    SettingsSwitchRow("Уведомления AI", "Показывать доступные подсказки AI", aiNotificationsEnabled, onAiNotificationsChange)
-                }
                 "Данные" -> {
                     Text("Данные Noda хранятся на этом устройстве.", color = MutedInk, fontSize = 14.sp, lineHeight = 20.sp)
                     SettingsActionRow("Импорт заметок", "Выбрать файлы .md или .txt") { onImport() }
@@ -3194,8 +3656,8 @@ private fun SettingsScreen(
                     dataMessage?.let { Text(it, color = MutedInk, fontSize = 13.sp, modifier = Modifier.padding(start = 4.dp, top = 2.dp)) }
                 }
                 "О приложении" -> {
-                    SettingsInfoRow("Noda", "Заметки с AI-подсказками")
-                    SettingsInfoRow("Версия", "Ранняя версия")
+                    SettingsInfoRow("Noda", "Заметки с AI-помощником")
+                    SettingsInfoRow("Версия", BuildConfig.VERSION_NAME)
                     SettingsInfoRow("Хранение", "Локально на устройстве")
                 }
             }
@@ -3204,7 +3666,7 @@ private fun SettingsScreen(
 }
 
 @Composable
-private fun SettingsAccountEntry(onClick: () -> Unit) {
+private fun SettingsAccountEntry(profileInitial: String, displayName: String, onClick: () -> Unit) {
     Row(
         modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp))
             .background(NodaThemeState.resolve(Color(0xFFFFFAF5)).copy(alpha = 0.9f))
@@ -3217,12 +3679,12 @@ private fun SettingsAccountEntry(onClick: () -> Unit) {
                 .border(1.dp, NodaThemeState.resolve(Color(0xFFD8C5B4)), CircleShape),
             contentAlignment = Alignment.Center
         ) {
-            Text("И", color = NodaThemeState.resolve(Color(0xFF6D5142)), fontSize = 19.sp, fontFamily = FontFamily.Serif)
+            Text(profileInitial, color = NodaThemeState.resolve(Color(0xFF6D5142)), fontSize = 19.sp, fontFamily = FontFamily.Serif)
         }
         Column(Modifier.weight(1f).padding(start = 12.dp)) {
             Text("Аккаунт", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Medium)
             Spacer(Modifier.height(3.dp))
-            Text("Локальный профиль", color = MutedInk, fontSize = 12.sp)
+            Text(displayName, color = MutedInk, fontSize = 12.sp)
         }
         IconMark(IconKind.Forward, SoftTerracotta, Modifier.size(16.dp))
     }
@@ -3333,33 +3795,42 @@ private fun BottomBar(selected: String, onSelect: (String) -> Unit, modifier: Mo
         Triple("AI", IconKind.Spark, "AI"),
         Triple("Настройки", IconKind.Settings, "Настройки")
     )
-    Row(
+    Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(if (NodaThemeState.darkMode) Color(0xFF211E1C) else Color(0xFF353333))
-            .padding(bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding())
-            .height(60.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceEvenly
+            .background(if (NodaThemeState.darkMode) Color(0xFF161311) else Color(0xFF353333))
     ) {
-        tabs.forEach { (label, icon, title) ->
-            val active = selected == label
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxSize()
-                    .clickable { onSelect(label) },
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center
-            ) {
-                val iconTint = if (active) SoftTerracotta else NodaThemeState.resolve(Color(0xFFB7A9A1))
-                if (icon == IconKind.Settings) {
-                    Icon(Icons.Filled.Settings, contentDescription = title, tint = iconTint, modifier = Modifier.size(22.dp))
-                } else {
-                    IconMark(kind = icon, tint = iconTint, modifier = Modifier.size(22.dp))
+        if (NodaThemeState.darkMode) {
+            Box(Modifier.fillMaxWidth().height(1.dp).background(CardBorder.copy(alpha = 0.7f)))
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding())
+                .height(60.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceEvenly
+        ) {
+            tabs.forEach { (label, icon, title) ->
+                val active = selected == label
+                val inactiveTint = if (NodaThemeState.darkMode) Color(0xFF9C8F87) else Color(0xFFB7A9A1)
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxSize()
+                        .clickable { onSelect(label) },
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    val iconTint = if (active) SoftTerracotta else inactiveTint
+                    if (icon == IconKind.Settings) {
+                        Icon(Icons.Filled.Settings, contentDescription = title, tint = iconTint, modifier = Modifier.size(22.dp))
+                    } else {
+                        IconMark(kind = icon, tint = iconTint, modifier = Modifier.size(22.dp))
+                    }
+                    Spacer(Modifier.height(5.dp))
+                    Text(title, color = if (active) SoftTerracotta else inactiveTint, fontSize = 11.sp)
                 }
-                Spacer(Modifier.height(5.dp))
-                Text(title, color = if (active) SoftTerracotta else NodaThemeState.resolve(Color(0xFFB7A9A1)), fontSize = 11.sp)
             }
         }
     }
