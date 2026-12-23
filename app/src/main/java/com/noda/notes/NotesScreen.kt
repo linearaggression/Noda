@@ -166,6 +166,7 @@ internal data class NotePreview(
 
 private const val NODA_LOCAL_PREFS = "noda_local_data"
 private const val PREF_USER_NOTES = "user_notes"
+private const val PREF_SEARCH_DEMO_SEEDED = "search_demo_seeded_v1"
 private const val PREF_CREATED_COLLECTIONS = "created_collections"
 private const val PREF_REPLACED_PREVIEWS = "replaced_preview_titles"
 private const val PREF_DELETED_COLLECTIONS = "deleted_collection_names"
@@ -206,6 +207,13 @@ private fun loadUserNotes(prefs: SharedPreferences): List<NotePreview> = runCatc
     List(array.length()) { index -> noteFromJson(array.getJSONObject(index)) }
 }.getOrDefault(emptyList())
 
+private fun loadInitialNotes(prefs: SharedPreferences): List<NotePreview> {
+    val savedNotes = loadUserNotes(prefs)
+    if (savedNotes.isNotEmpty() || prefs.getBoolean(PREF_SEARCH_DEMO_SEEDED, false)) return savedNotes
+    prefs.edit().putBoolean(PREF_SEARCH_DEMO_SEEDED, true).apply()
+    return searchDemoNotes
+}
+
 private fun CreatedCollection.toJson(): JSONObject = JSONObject().apply {
     put("name", name)
     put("description", description)
@@ -226,34 +234,102 @@ private fun loadCreatedCollections(prefs: SharedPreferences): List<CreatedCollec
     }
 }.getOrDefault(emptyList())
 
-private val previewNotes = listOf(
+private val searchDemoNotes = listOf(
     NotePreview(
-        collection = "Личное",
-        title = "Идеи для тихого утра",
-        excerpt = "Кофе, открытое окно и десять минут без спешки.",
-        date = "сегодня"
-    ),
-    NotePreview(
-        collection = "Чтение",
-        title = "Заметки о хороших книгах",
-        excerpt = "Собирать понравившиеся мысли и возвращаться к ним позже.",
-        date = "вчера",
-        hasImage = true,
-        daysAgo = 1
+        collection = "Работа",
+        title = "Поиск по заметкам Noda",
+        excerpt = "Для первого прототипа объединить SQLite FTS5 и семантический поиск по эмбеддингам. Сначала взять кандидатов из обоих списков, затем свести позиции через Reciprocal Rank Fusion (RRF). Проверить запросы «RRF», «найти мысль другими словами» и «заметка про FTS5».",
+        date = "сегодня",
+        daysAgo = 0,
+        relatedTitles = setOf("Набор запросов для проверки поиска", "Индекс заметок")
     ),
     NotePreview(
         collection = "Работа",
-        title = "План на следующую неделю",
-        excerpt = "Сначала определить главное, потом оставить место для неожиданного.",
+        title = "Набор запросов для проверки поиска",
+        excerpt = "Точные слова: эмбеддинг, FTS5, cosine similarity, RRF. Смысловые запросы: «где я записал, как объединять результаты», «как найти заметку, если забыл формулировку», «что помогает искать по смыслу». В выдаче должны быть заметки про гибридный поиск и индекс.",
+        date = "сегодня",
+        daysAgo = 0,
+        relatedTitles = setOf("Поиск по заметкам Noda", "Индекс заметок")
+    ),
+    NotePreview(
+        collection = "Работа",
+        title = "Индекс заметок",
+        excerpt = "Пересчитывать локальный вектор только после создания или изменения заголовка и текста. Удалять запись индекса вместе с заметкой. Для обычных слов использовать FTS5 с русской токенизацией; отдельно проверить слова Noda, ONNX и GigaChat, чтобы не потерять редкие термины.",
+        date = "вчера",
+        daysAgo = 1,
+        relatedTitles = setOf("Поиск по заметкам Noda", "Набор запросов для проверки поиска")
+    ),
+    NotePreview(
+        collection = "Работа",
+        title = "Интервью о ведении заметок",
+        excerpt = "На интервью несколько человек сказали, что помнят мысль, но не фразу, которой её записали. Один ищет идеи для поездки по слову «отпуск», хотя в заметке написано «выходные у воды». Для поиска важны смысл, названия и точные термины.",
+        date = "2 дня назад",
+        daysAgo = 2
+    ),
+    NotePreview(
+        collection = "Поездки",
+        title = "Выходные у воды",
+        excerpt = "Идея короткой поездки без плотного расписания: электричка утром, прогулка вдоль берега, обед в небольшом кафе и обратно до темноты. Взять удобную обувь, зарядку и внешний аккумулятор. Запасной вариант на дождь — музей рядом со станцией.",
+        date = "3 дня назад",
+        daysAgo = 3,
+        hasImage = true
+    ),
+    NotePreview(
+        collection = "Дом",
+        title = "Ужин на несколько дней",
+        excerpt = "Приготовить большую кастрюлю чечевичного супа и запечь овощи: морковь, картофель, перец и кабачок. Часть убрать в морозилку порциями. На быстрый обед останется добавить хлеб и зелень. Купить красную чечевицу, лимон и йогурт.",
+        date = "4 дня назад",
+        daysAgo = 4
+    ),
+    NotePreview(
+        collection = "Работа",
+        title = "Фокус без постоянных переключений",
+        excerpt = "На сложную задачу выделить один спокойный отрезок утром, закрыть почту и мессенджеры, записать следующий конкретный шаг. После 40–50 минут сделать паузу и пройтись. Метод Pomodoro можно попробовать для коротких рутинных дел, но не дробить им глубокую работу.",
+        date = "5 дней назад",
+        daysAgo = 5
+    ),
+    NotePreview(
+        collection = "Покупки",
+        title = "Подарок маме на день рождения",
+        excerpt = "Посмотреть мастер-класс по керамике или билеты на камерный концерт. Ей нравятся практичные вещи ручной работы, тёплые шарфы и прогулки по новым местам. Спросить сестру, свободна ли суббота 18-го; заказать заранее, если выберем занятие.",
+        date = "6 дней назад",
+        daysAgo = 6
+    ),
+    NotePreview(
+        collection = "Идеи",
+        title = "Точки для работы вне дома",
+        excerpt = "Найти тихое место, где можно провести пару часов с ноутбуком: стабильный Wi-Fi, розетки у столов, не слишком громкая музыка и нормальный кофе. Проверить библиотеку на Лесной и кофейню во дворе у метро. Для звонков лучше выбрать отдельную переговорную.",
+        date = "7 дней назад",
+        daysAgo = 7
+    ),
+    NotePreview(
+        collection = "Здоровье",
+        title = "Спокойный вечер перед ранним утром",
+        excerpt = "Чтобы легче проснуться, собрать вещи и одежду с вечера, поставить телефон заряжаться не у кровати и оставить на столе стакан воды. Перед сном приглушить свет, закончить рабочие сообщения и почитать бумажную книгу. Утром не придётся искать ключи и спешить.",
+        date = "8 дней назад",
+        daysAgo = 8
+    ),
+    NotePreview(
+        collection = "Учёба",
+        title = "Повторение английских слов",
+        excerpt = "Не перечитывать весь список подряд: закрыть перевод, попробовать вспомнить значение, затем составить короткое предложение. Слова, которые не вспоминаются, вынести в отдельную стопку и повторить завтра. Для поездки отдельно сохранить фразы про билет, платформу и заселение.",
+        date = "9 дней назад",
+        daysAgo = 9
+    ),
+    NotePreview(
+        collection = "Дом",
+        title = "Что проверить перед отъездом",
+        excerpt = "Закрыть окна, выключить плиту и воду, вынести мусор, полить растения и оставить запасной ключ у соседки. В дорогу положить документы, наушники, зарядное устройство и таблетки от укачивания. Сфотографировать показания счётчиков перед длительной поездкой.",
         date = "10 дней назад",
         daysAgo = 10
     ),
     NotePreview(
-        collection = "Идеи",
-        title = "Небольшой список мест",
-        excerpt = "Книжный магазин у парка, новая кофейня и длинный маршрут домой.",
+        collection = "Работа",
+        title = "Идеи из обратной связи",
+        excerpt = "Люди хотят быстро сохранить мысль одной строкой, а разобраться с ней позже. Нужны поиск без точного совпадения слов, понятные коллекции и связи между записями. AI может предложить похожие заметки, но не должен менять текст или объединять записи без решения пользователя.",
         date = "12 дней назад",
-        daysAgo = 12
+        daysAgo = 12,
+        relatedTitles = setOf("Интервью о ведении заметок", "Поиск по заметкам Noda")
     )
 )
 
@@ -282,7 +358,7 @@ private fun formatDateRange(start: Long?, end: Long?): String {
 fun NotesScreen() {
     val context = LocalContext.current
     val localPrefs = remember(context) { context.getSharedPreferences(NODA_LOCAL_PREFS, android.content.Context.MODE_PRIVATE) }
-    val userNotes = remember(localPrefs) { androidx.compose.runtime.mutableStateListOf<NotePreview>().apply { addAll(loadUserNotes(localPrefs)) } }
+    val userNotes = remember(localPrefs) { androidx.compose.runtime.mutableStateListOf<NotePreview>().apply { addAll(loadInitialNotes(localPrefs)) } }
     var showNoteEditor by remember { mutableStateOf(false) }
     var showCollectionEditor by remember { mutableStateOf(false) }
     val createdCollections = remember(localPrefs) { mutableStateListOf<CreatedCollection>().apply { addAll(loadCreatedCollections(localPrefs)) } }
@@ -347,10 +423,7 @@ fun NotesScreen() {
     var draftOnlyWithImages by remember { mutableStateOf(false) }
     var draftStartDate by remember { mutableStateOf<Long?>(null) }
     var draftEndDate by remember { mutableStateOf<Long?>(null) }
-    val allNotes = remember(userNotes.toList(), replacedPreviewTitles.toList()) {
-        val saved = userNotes.toList()
-        saved + previewNotes.filterNot { preview -> preview.title in replacedPreviewTitles || saved.any { it.title == preview.title } }
-    }
+    val allNotes = remember(userNotes.toList()) { userNotes.toList() }
     val collections = remember(allNotes, createdCollections.toList(), deletedCollectionNames.toList()) {
         (allNotes.flatMap { it.collectionNames } + createdCollections.map { it.name })
             .distinct().filterNot { it in deletedCollectionNames }
@@ -759,7 +832,6 @@ fun NotesScreen() {
                 onOpenNote = { openedNote = it },
                 onDelete = { deleted ->
                     userNotes.removeAll { it.title == deleted.title || it.title == note.title }
-                    if (note.title in previewNotes.map { it.title }) replacedPreviewTitles.add(note.title)
                     openedNote = null
                 },
                 onSave = { sourceTitle, previousTitle, saved ->
@@ -2671,18 +2743,21 @@ private fun AiChatScreen(chat: AiChatPreview?, notes: List<NotePreview>, onBack:
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = if (item.fromUser) Arrangement.End else Arrangement.Start
                     ) {
-                        Text(
-                            item.text,
+                        if (item.fromUser) {
+                            Text(
+                                item.text,
                                 color = Ink,
-                            fontSize = 15.sp,
-                            lineHeight = 21.sp,
-                            modifier = Modifier
+                                fontSize = 15.sp,
+                                lineHeight = 21.sp,
+                                modifier = Modifier
                                 .widthIn(max = 300.dp)
                                 .clip(RoundedCornerShape(18.dp))
-                                .background(if (item.fromUser) SoftTerracotta else NodaThemeState.resolve(Color(0xFFF7F1EB)))
-                                .then(if (item.fromUser) Modifier else Modifier.border(1.dp, CardBorder, RoundedCornerShape(18.dp)))
+                                .background(SoftTerracotta)
                                 .padding(horizontal = 15.dp, vertical = 12.dp)
-                        )
+                            )
+                        } else {
+                            AiMarkdownMessage(item.text, Modifier.widthIn(max = 300.dp))
+                        }
                     }
                     if (!item.fromUser) {
                         Row(
@@ -2767,6 +2842,81 @@ private fun AiChatScreen(chat: AiChatPreview?, notes: List<NotePreview>, onBack:
         )
     }
 }
+
+@Composable
+private fun AiMarkdownMessage(markdown: String, modifier: Modifier = Modifier) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(18.dp))
+            .background(NodaThemeState.resolve(Color(0xFFF7F1EB)))
+            .border(1.dp, CardBorder, RoundedCornerShape(18.dp))
+            .padding(horizontal = 15.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(7.dp)
+    ) {
+        val blocks = markdown.trim().split(Regex("\\n\\s*\\n"))
+        blocks.forEach { block ->
+            val lines = block.lines()
+            val first = lines.firstOrNull().orEmpty()
+            val heading = Regex("^(#{1,6})\\s+(.+)$").matchEntire(first)
+            val style = when {
+                heading != null -> when (heading.groupValues[1].length) {
+                    1, 2 -> 18.sp
+                    else -> 16.sp
+                }
+                first.startsWith("> ") -> 15.sp
+                else -> 15.sp
+            }
+            if (first.startsWith("```") && block.endsWith("```")) {
+                Text(
+                    block.lines().drop(1).dropLast(1).joinToString("\n"),
+                    color = Ink,
+                    fontSize = 14.sp,
+                    lineHeight = 20.sp,
+                    fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
+                        .background(CardBorder.copy(alpha = 0.28f)).padding(9.dp)
+                )
+            } else {
+                val renderedLines = lines.mapNotNull { line ->
+                    when {
+                        line.startsWith("### ") -> line.removePrefix("### ")
+                        line.startsWith("## ") -> line.removePrefix("## ")
+                        line.startsWith("# ") -> line.removePrefix("# ")
+                        line.matches(Regex("^\\s*([-*+] |\\d+\\. ).*")) -> "•  " + line.replaceFirst(Regex("^\\s*([-*+] |\\d+\\. )"), "")
+                        line.startsWith("> ") -> "│  " + line.removePrefix("> ")
+                        else -> line
+                    }
+                }
+                Text(
+                    text = buildAiMarkdownText(renderedLines.joinToString("\n")),
+                    color = Ink,
+                    fontSize = style,
+                    lineHeight = 21.sp,
+                    fontWeight = if (heading != null) FontWeight.SemiBold else FontWeight.Normal
+                )
+            }
+        }
+    }
+}
+
+private fun buildAiMarkdownText(source: String): androidx.compose.ui.text.AnnotatedString =
+    androidx.compose.ui.text.buildAnnotatedString {
+        val token = Regex("(\\*\\*.+?\\*\\*|__.+?__|~~.+?~~|`[^`]+`|\\*[^*\\n]+\\*|_[^_\\n]+_|\\[([^\\]]+)\\]\\(([^)]+)\\))")
+        var cursor = 0
+        token.findAll(source).forEach { match ->
+            append(source.substring(cursor, match.range.first))
+            val value = match.value
+            when {
+                value.startsWith("**") || value.startsWith("__") -> pushStyle(androidx.compose.ui.text.SpanStyle(fontWeight = FontWeight.Bold)).also { append(value.substring(2, value.length - 2)); pop() }
+                value.startsWith("~~") -> pushStyle(androidx.compose.ui.text.SpanStyle(textDecoration = androidx.compose.ui.text.style.TextDecoration.LineThrough)).also { append(value.substring(2, value.length - 2)); pop() }
+                value.startsWith("`") -> pushStyle(androidx.compose.ui.text.SpanStyle(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, background = CardBorder.copy(alpha = 0.35f))).also { append(value.substring(1, value.length - 1)); pop() }
+                value.startsWith("[") -> pushStyle(androidx.compose.ui.text.SpanStyle(color = NodaThemeState.resolve(Color(0xFF9A5E4D)), textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline)).also { append(match.groupValues[2]); pop() }
+                else -> pushStyle(androidx.compose.ui.text.SpanStyle(fontStyle = androidx.compose.ui.text.font.FontStyle.Italic)).also { append(value.substring(1, value.length - 1)); pop() }
+            }
+            cursor = match.range.last + 1
+        }
+        append(source.substring(cursor))
+    }
 
 @Composable
 private fun AiMessageAction(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, selected: Boolean = false, onClick: () -> Unit) {
